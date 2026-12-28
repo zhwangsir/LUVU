@@ -40,6 +40,17 @@ python3 scripts/live2d-install-recommended.py    # 安装推荐模型到 electro
 - `electron/models-library/` 中已有模型时应用扫描为可选角色资产（旧版本地机可能有 765 个精选模型，不入仓）。
 - **授权提醒**：Live2D Cubism Core 受 Live2D 授权约束；官方示例模型按各自许可使用；HuTao 等第三方模型仅限个人使用，不要分发。
 
+## 3.1 3D 形象（VRM，可选，不入仓）
+
+v0.24 起同一灵魂同时支持 2D Live2D 与 3D VRM 形象：
+
+- **安装模型**：把 `.vrm`（VRM 0.x / 1.0）拖进窗口，或 设置 → 立绘 → 3D 形象 →「选择 .vrm 文件…」；模型会复制到 `~/.luvu/vrm-models/`。也可直接把 `.vrm` 放进该目录后点「刷新列表」。
+- **切换形象**：右键人物 →「切到 3D 形象 (VRM)」/「切到 2D 形象 (Live2D)」，或 设置 → 立绘 → 形象类型（2D · Live2D / 3D · VRM）→ 保存。只改灵魂档案 `avatar.type`，同一灵魂、记忆、音色、对话历史全部不变，另一套模型配置也保留。
+- **3D 能力**：说话口型（五元音）、情绪表情、自动眨眼、呼吸、视线跟随鼠标、程序化动作（点头 / 摇头 / 挥手 / 开心 / 害羞 / 惊讶 / 困倦 / 眨眼歪头）、模型内嵌 glTF 动画（如有）；滚轮缩放、拖动位置、右键菜单、透明区穿透与 2D 一致。
+- **缺模型提示**：舞台显示「还没有选择 3D 模型」/「找不到 3D 模型文件」卡片，可一键「去设置选择模型」或「切回 2D 形象」，不会白屏。
+- **多 VRM 同框（扩展）**：默认单灵魂；mounted 角色里显式标了 `avatar_type: "vrm"` 且有 `vrm_model_path` 的多个 VRM 角色会横排同框（不与 Live2D 混排）。
+- **开发期验证**：`pnpm -F luvu-electron fetch-vrm-sample` 下载 three-vrm 仓库自带的 MIT 示例 VRM 到 `electron/e2e/.fixtures/`（已 gitignore，不入库）；`*.vrm` 全局不入库，第三方角色资产请勿提交。
+
 ## 4. macOS 权限（首次弹窗时分别授权）
 
 | 权限 | 用途 | 不授权的后果 |
@@ -83,12 +94,15 @@ cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --ho
 │   ├── history.sqlite          # 对话历史（该角色）
 │   └── preferences.json
 ├── history.sqlite              # 无 active 角色时的历史兜底
+├── vrm-models/                 # VRM 3D 模型库（*.vrm，本地资产不入仓）
 ├── stickers/                   # ComfyUI 贴纸出图
 ├── voice_clones/               # sidecar 注册的音色
 ├── models-tts/  cosyvoice-repo/  # TTS 模型/仓库（可选，数 GB）
 ├── logs/main.log               # 运行日志（10MB 轮转，敏感字段脱敏）
 └── install.log
 ```
+
+> 开发 / e2e 可设环境变量 `LUVU_USER_DATA_DIR=/tmp/xxx` 临时覆盖数据目录（不读写真实 `~/.luvu`）；未设置时仍优先 `~/.luvu`。
 
 ## 7. 记忆与每日反思
 

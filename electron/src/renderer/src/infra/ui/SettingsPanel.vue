@@ -11,7 +11,11 @@ import EvalRunner from './EvalRunner.vue'
 import EmotionalDebugPanel from './EmotionalDebugPanel.vue'
 import SoulChangeLogPanel from './SoulChangeLogPanel.vue'
 import { normalizeLlmEndpoint, normalizeSimpleUrl } from '../../brain/normalize-endpoint'
-import type { RuntimeConfig } from '@shared/types'
+import type { RuntimeConfig, SoulConfig } from '@shared/types'
+import type { AvatarType } from '@shared/avatar'
+import { normalizeVrmModelPath } from '@shared/avatar'
+import type { VrmModelInfo } from '@shared/vrm'
+import { syncAvatarToActiveCharacter } from '../../avatar/avatar-mode'
 
 /** R119: 接 initialTab prop, 让 ServiceStatusPill 等组件能定向跳转
  *  R126-fix (LOW): SettingsTab 类型抽到顶部, defineProps 引用同一 type 避免双 source */
@@ -77,6 +81,13 @@ function blankConfig(): RuntimeConfig {
 
 const form = reactive<RuntimeConfig>(blankConfig())
 const selectedModel = ref<string>('')
+// v0.24: 3D 形象（VRM）—— 形象类型 + VRM 模型库/路径
+const vrmModels = ref<VrmModelInfo[]>([])
+const avatarType = ref<AvatarType>(cfg.soul?.avatar.type === 'vrm' ? 'vrm' : 'live2d')
+const selectedVrm = ref<string>(normalizeVrmModelPath(cfg.soul?.avatar.vrm_model_path ?? ''))
+const vrmResolveState = ref<{ ok: boolean; message: string } | null>(null)
+const vrmBusy = ref(false)
+const currentAvatarType = computed<AvatarType>(() => (cfg.soul?.avatar.type === 'vrm' ? 'vrm' : 'live2d'))
 // R74: API Key show/hide 切换 — 默认 password 隐藏, 用户点👁切到 text
 const showApiKey = ref(false)
 /** 用户是否已在面板上做过编辑（true 后停止从 store 覆盖，避免 IPC 推送把输入回退） */
@@ -202,6 +213,72 @@ async function toggleMcpTools(id: string): Promise<void> {
 function loadFromStore(): void {
   if (cfg.config) Object.assign(form, JSON.parse(JSON.stringify(cfg.config)))
   if (cfg.soul?.avatar.model_dir) selectedModel.value = cfg.soul.avatar.model_dir
+  avatarType.value = cfg.soul?.avatar.type === 'vrm' ? 'vrm' : 'live2d'
+  selectedVrm.value = normalizeVrmModelPath(cfg.soul?.avatar.vrm_model_path ?? '')
+}
+
+/** v0.24: 刷新 VRM 模型库列表（~/.luvu/vrm-models/） */
+async function refreshVrmModels(): Promise<void> {
+  try {
+    vrmModels.value = await window.api.vrm.list()
+  } catch (e) {
+    console.warn('[settings] vrm list failed', e)
+    vrmModels.value = []
+  }
+}
+
+/** v0.24: 探测当前选中的 VRM 路径是否可加载（缺文件给明确原因） */
+async function refreshVrmResolve(): Promise<void> {
+  const p = normalizeVrmModelPath(selectedVrm.value)
+  if (!p) {
+    vrmResolveState.value = null
+    return
+  }
+  try {
+    const r = await window.api.vrm.resolve(p)
+    vrmResolveState.value = r.ok
+      ? { ok: true, message: `✓ 可加载：${r.file_name} · ${r.size_kb} KB` }
+      : { ok: false, message: `✗ ${r.reason}` }
+  } catch (e) {
+    vrmResolveState.value = { ok: false, message: `✗ ${String(e).slice(0, 120)}` }
+  }
+}
+
+/** v0.24: 系统对话框选 .vrm 文件 → 复制进模型库并选中 */
+async function pickVrmFile(): Promise<void> {
+  if (vrmBusy.value) return
+  vrmBusy.value = true
+  try {
+    const r = await window.api.vrm.pick()
+    if (!r.ok) {
+      if (!r.canceled) {
+        bus.emit('ui:toast', { kind: 'error', message: r.reason ?? '选择 VRM 失败', ttl_ms: 5000 })
+      }
+      return
+    }
+    await refreshVrmModels()
+    selectedVrm.value = r.file_name
+    avatarType.value = 'vrm'
+    markDirty()
+    await refreshVrmResolve()
+    bus.emit('ui:toast', {
+      kind: 'success',
+      message: r.already_in_library
+        ? `已选择 VRM 模型：${r.file_name}`
+        : `已导入 VRM 模型：${r.file_name}`,
+      ttl_ms: 3500,
+    })
+  } finally {
+    vrmBusy.value = false
+  }
+}
+
+async function openVrmModelsDir(): Promise<void> {
+  try {
+    await window.api.vrm.revealDir()
+  } catch (e) {
+    console.warn('[settings] reveal vrm dir failed', e)
+  }
 }
 
 // 初始化：拷一份 store 当前值
@@ -210,6 +287,8 @@ loadFromStore()
 // 打开面板时自动 rescan，确保 model meta 是最新的（v0.6.9 加了 meta 字段）
 onMounted(() => {
   void cfg.rescanModels()
+  void refreshVrmModels()
+  void refreshVrmResolve()
   void loadMcpServers()
   if (typeof window !== 'undefined') {
     themeMql = window.matchMedia('(prefers-color-scheme: dark)')
@@ -234,6 +313,19 @@ watch(
     if (!userEdited.value && v) selectedModel.value = v
   },
 )
+// v0.24: 灵魂热重载（切角色/外部改 yaml）→ 未编辑过表单时镜像 3D 形象配置
+watch(
+  () => [cfg.soul?.avatar.type, cfg.soul?.avatar.vrm_model_path],
+  ([type, vrmPath]) => {
+    if (userEdited.value) return
+    avatarType.value = type === 'vrm' ? 'vrm' : 'live2d'
+    selectedVrm.value = normalizeVrmModelPath(vrmPath ?? '')
+    void refreshVrmResolve()
+  },
+)
+watch(selectedVrm, () => {
+  void refreshVrmResolve()
+})
 
 /** 任何字段被改动 → markDirty，停止外部覆盖 */
 function markDirty(): void {
@@ -246,7 +338,12 @@ const dirty = computed<boolean>(() => {
   const a = JSON.stringify(form)
   const b = JSON.stringify(cfg.config)
   const modelChanged = !!selectedModel.value && selectedModel.value !== cfg.soul?.avatar.model_dir
-  return a !== b || modelChanged
+  // v0.24: 形象类型 / VRM 模型路径变化也算 dirty
+  const avatarTypeChanged = avatarType.value !== currentAvatarType.value
+  const vrmChanged =
+    normalizeVrmModelPath(selectedVrm.value) !==
+    normalizeVrmModelPath(cfg.soul?.avatar.vrm_model_path ?? '')
+  return a !== b || modelChanged || avatarTypeChanged || vrmChanged
 })
 
 const ttsHealth = ref<{ ok: boolean; status?: number; reason?: string } | null>(null)
@@ -319,19 +416,33 @@ async function save(): Promise<void> {
     errors.push(`运行配置：${e instanceof Error ? e.message : String(e)}`)
   }
 
-  // 模型切换（如果选了一个跟当前不一样的）
+  // 形象配置：2D 模型 / 形象类型（live2d|vrm）/ VRM 模型路径 —— 任一变化就一次性写回 identity.yaml
   const targetDir = selectedModel.value
-  if (cfg.soul && targetDir && targetDir !== cfg.soul.avatar.model_dir) {
-    try {
+  const avatarPatch: Partial<SoulConfig['avatar']> = {}
+  if (cfg.soul) {
+    if (targetDir && targetDir !== cfg.soul.avatar.model_dir) {
       const target = cfg.models.find((m) => m.dir === targetDir)
-      const ok = await cfg.saveAvatar({
-        model_dir: targetDir,
-        model_file: target?.model_file ?? cfg.soul.avatar.model_file,
-      })
-      if (ok) avatarSaved = true
-      else errors.push('立绘配置写回 identity.yaml 失败（已在前端切换，但磁盘没生效）')
+      avatarPatch.model_dir = targetDir
+      avatarPatch.model_file = target?.model_file ?? cfg.soul.avatar.model_file
+    }
+    if (avatarType.value !== currentAvatarType.value) avatarPatch.type = avatarType.value
+    const nextVrm = normalizeVrmModelPath(selectedVrm.value)
+    if (nextVrm !== normalizeVrmModelPath(cfg.soul.avatar.vrm_model_path ?? '')) {
+      avatarPatch.vrm_model_path = nextVrm
+    }
+  }
+  if (Object.keys(avatarPatch).length > 0) {
+    try {
+      const ok = await cfg.saveAvatar(avatarPatch)
+      if (ok) {
+        avatarSaved = true
+        // 同步 active 角色元数据（多 VRM 同框用；失败不影响 soul 已生效）
+        await syncAvatarToActiveCharacter(avatarType.value, selectedVrm.value)
+      } else {
+        errors.push('形象配置写回 identity.yaml 失败（已在前端切换，但磁盘没生效）')
+      }
     } catch (e) {
-      errors.push(`立绘配置：${e instanceof Error ? e.message : String(e)}`)
+      errors.push(`形象配置：${e instanceof Error ? e.message : String(e)}`)
     }
   }
 
@@ -1021,6 +1132,57 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
       </div>
 
       <div v-show="activeTab === 'avatar'">
+      <section>
+        <h3>3D 形象 (VRM)</h3>
+        <label>
+          <span>形象类型</span>
+          <div class="segmented" role="group" aria-label="形象类型">
+            <button
+              type="button"
+              :class="['seg-btn', { active: avatarType === 'live2d' }]"
+              @click="avatarType = 'live2d'; markDirty()"
+            >2D · Live2D</button>
+            <button
+              type="button"
+              :class="['seg-btn', { active: avatarType === 'vrm' }]"
+              @click="avatarType = 'vrm'; markDirty()"
+            >3D · VRM</button>
+          </div>
+        </label>
+        <template v-if="avatarType === 'vrm'">
+          <label>
+            <span>VRM 模型</span>
+            <select v-model="selectedVrm" @change="markDirty">
+              <option value="">（未选择）</option>
+              <option v-for="m in vrmModels" :key="m.file_name" :value="m.file_name">
+                {{ m.file_name }} · {{ m.size_kb }} KB
+              </option>
+              <option
+                v-if="selectedVrm && !vrmModels.some((m) => m.file_name === selectedVrm)"
+                :value="selectedVrm"
+              >{{ selectedVrm }}</option>
+            </select>
+          </label>
+          <div class="row">
+            <button class="ghost" :disabled="vrmBusy" @click="pickVrmFile">
+              {{ vrmBusy ? '选择中…' : '选择 .vrm 文件…' }}
+            </button>
+            <button class="ghost" @click="refreshVrmModels">刷新列表</button>
+            <button class="ghost" @click="openVrmModelsDir">打开 VRM 模型目录</button>
+          </div>
+          <p v-if="vrmResolveState" :class="['hint', vrmResolveState.ok ? 'vrm-ok' : 'vrm-bad']">
+            {{ vrmResolveState.message }}
+          </p>
+          <p class="hint">
+            支持 VRM 0.x 与 1.0。模型会复制到 <code>~/.luvu/vrm-models/</code>（本地资产，不入仓库）。
+            3D 舞台支持说话口型、情绪表情、呼吸 / 眨眼 / 视线跟随；滚轮缩放与拖动位置和 2D 一致。
+          </p>
+        </template>
+        <p v-else class="hint">
+          当前使用 2D Live2D 立绘（行为与之前完全一致）。切到「3D · VRM」并保存即可让同一灵魂换上 VRM 形象。
+        </p>
+      </section>
+
       <section>
         <h3>立绘 (Avatar)</h3>
         <label>
@@ -1961,4 +2123,37 @@ footer {
 
 /* v0.21：advanced / MCP / code 等次要元素已改用局部 token（--s-*），
    浅/深主题自动适配，不再需要单独的 .sp-dark 覆盖块。 */
+
+/* v0.24: 3D 形象（VRM）分段选择 + 校验结果 */
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--s-surface);
+  border: 1px solid var(--s-border);
+  border-radius: 999px;
+  width: fit-content;
+}
+.seg-btn {
+  padding: 5px 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--s-text-2);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.16s, background 0.16s;
+}
+.seg-btn:hover {
+  color: var(--s-text);
+}
+.seg-btn.active {
+  background: var(--s-accent);
+  color: #fff;
+  font-weight: 600;
+}
+.vrm-ok { color: var(--color-success); }
+.vrm-bad { color: var(--color-danger); }
 </style>

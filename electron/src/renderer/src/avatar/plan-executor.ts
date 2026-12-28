@@ -5,13 +5,23 @@
  */
 import { ref } from 'vue'
 import type { BehaviorAction, BehaviorPlan } from '@shared/attention'
-import type { Live2DRenderer } from './render/live2d-renderer'
 import { bus } from '../infra/eventbus'
 // v0.13 (audit architecture): avatar 域不再直接 import brain/stores/dialog
 // 改用 bus 'brain:inject-utterance' 事件，dialog store 自己监听
 
-interface ExecOpts {
-  renderer: Live2DRenderer
+/**
+ * v0.24: 舞台渲染器最小契约 —— Live2DRenderer 与 VRMRenderer 都满足。
+ * playTemplate 为可选：Live2D 走动作工坊模板文件（无此方法 → 原路径不变），
+ * VRM 直接把模板 id 映射成程序化动作。
+ */
+export interface StageRenderer {
+  setGaze(x: number, y: number): void
+  playMotionGroup(group: string): boolean
+  playTemplate?(templateId: string): boolean
+}
+
+export interface ExecOpts {
+  renderer: StageRenderer
   container: HTMLElement
 }
 
@@ -46,7 +56,7 @@ async function executeOne(action: BehaviorAction, opts: ExecOpts): Promise<void>
     case 'speak':
       return doSpeak(action)
     case 'play_motion':
-      return doPlayMotion(action)
+      return doPlayMotion(action, opts)
     case 'change_emotion':
       return doChangeEmotion(action, opts)
     case 'idle_subtle':
@@ -176,8 +186,11 @@ async function doSpeak(action: Extract<BehaviorAction, { type: 'speak' }>): Prom
 
 async function doPlayMotion(
   action: Extract<BehaviorAction, { type: 'play_motion' }>,
+  opts: ExecOpts,
 ): Promise<void> {
   if (action.source === 'library_template' && action.template_id) {
+    // v0.24: VRM 舞台把模板 id 直接映射成程序化动作（Live2DRenderer 无 playTemplate → 走原路径）
+    if (opts.renderer.playTemplate?.(action.template_id)) return
     const cfg = await import('../infra/stores/config').then((m) => m.useConfigStore())
     if (!cfg.soul) return
     const soulDir = cfg.soul.avatar.model_dir

@@ -47,6 +47,8 @@ export type BusEventMap = {
   'infra:soul-reloaded': void
   /** UX:任意组件/store 请求打开 onboarding 引导(如 dialog 检测到 LLM 未配置) */
   'ui:open-onboarding': void
+  /** v0.24: 请求打开设置面板（可指定初始 tab，VRM 缺模型卡片「去设置选模型」用） */
+  'ui:open-settings': { tab?: 'llm' | 'avatar' | 'scene' | 'tts' | 'rvc' | 'soul' | 'mcp' | 'more' | undefined }
   /* 通知 — R98: 可选 action 让用户从 toast 直接触发修复 */
   'ui:toast': {
     kind: 'info' | 'warn' | 'error' | 'success'

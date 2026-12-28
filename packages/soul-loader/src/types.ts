@@ -29,6 +29,10 @@ export interface SoulConfig {
     scale: number
     offset_y: number
     search_paths: string[]
+    /** v0.24: 形象类型 — 'live2d'（默认）或 'vrm'（3D 舞台） */
+    type?: 'live2d' | 'vrm'
+    /** v0.24: VRM 模型路径（相对 ~/.luvu/vrm-models/ 或绝对路径） */
+    vrm_model_path?: string
   }
   /** few-shot 示范对话 — LLM 学角色最高 ROI */
   example_dialogues?: Array<{
@@ -81,5 +85,7 @@ text 字段只写真正要说的话，**不要写**「（撒娇地）」「*微�
     scale: 0.35,
     offset_y: 50,
     search_paths: [],
+    type: 'live2d',
+    vrm_model_path: '',
   },
 }

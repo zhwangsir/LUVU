@@ -89,6 +89,12 @@ export function mergeWithDefaults(base: SoulConfig, src: Record<string, unknown>
     scale: avatar.scale ?? merged.avatar.scale,
     offset_y: avatar.offset_y ?? merged.avatar.offset_y,
     search_paths: avatar.search_paths ?? merged.avatar.search_paths,
+    // v0.24: 形象类型与 VRM 模型路径（旧档案缺省 → live2d，行为不变）
+    type: avatar.type === 'vrm' ? 'vrm' : (avatar.type === 'live2d' ? 'live2d' : (merged.avatar.type ?? 'live2d')),
+    vrm_model_path:
+      typeof avatar.vrm_model_path === 'string'
+        ? avatar.vrm_model_path
+        : (merged.avatar.vrm_model_path ?? ''),
   }
 
   // example_dialogues — few-shot 数据（exactOptionalPropertyTypes 下条件展开）

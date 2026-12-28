@@ -115,6 +115,8 @@ export function createCharacter(input: CreateCharacterInput): Character {
     template: input.template,
     live2d_model_dir: input.live2d_model_dir,
     live2d_model_file: input.live2d_model_file,
+    ...(input.avatar_type ? { avatar_type: input.avatar_type } : {}),
+    ...(input.vrm_model_path ? { vrm_model_path: input.vrm_model_path } : {}),
     ...(input.rvc_voice ? { rvc_voice: input.rvc_voice } : {}),
     ...(input.llm_override ? { llm_override: input.llm_override } : {}),
     ...(input.scene ? { scene: input.scene } : {}),
@@ -621,7 +623,10 @@ function writeSyntheticSoul(id: string, input: CreateCharacterInput): void {
   if (!existsSync(soulDir)) mkdirSync(soulDir, { recursive: true })
   const tpl = SOUL_TEMPLATES[input.template]
 
-  // identity.yaml
+  // identity.yaml（v0.24：显式写入形象类型与 VRM 路径 —— 与 character.json 元数据保持一致，
+  // 这样切到该角色时 loadSoul 立即知道该挂 2D 还是 3D 舞台）
+  const avatarType = input.avatar_type === 'vrm' ? 'vrm' : 'live2d'
+  const vrmModelPath = (input.vrm_model_path ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"')
   const identity = `# Identity for ${input.name} (生成于 character creator)
 schema_version: "2.0"
 name: "${input.name}"
@@ -630,8 +635,10 @@ call_master_as: "${input.call_master_as}"
 birthday: "${new Date().toISOString().slice(0, 10)}"
 
 avatar:
+  type: "${avatarType}"
   model_dir: "${input.live2d_model_dir}"
   model_file: "${input.live2d_model_file}"
+  vrm_model_path: "${vrmModelPath}"
   scale: 0.35
   offset_y: 50
 `

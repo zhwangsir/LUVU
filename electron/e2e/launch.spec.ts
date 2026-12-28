@@ -40,7 +40,7 @@ function launchOpts(): {
   const tmpUserData = mkdtempSync(join(tmpdir(), 'luvu-e2e-'))
   return {
     args: [ELECTRON_ENTRY, `--user-data-dir=${tmpUserData}`],
-    env: { ...filterEnv(process.env), NODE_ENV: 'production', LUVU_DEBUG: '0' },
+    env: { ...filterEnv(process.env), NODE_ENV: 'production', LUVU_DEBUG: '0', LUVU_USER_DATA_DIR: tmpUserData },
     timeout: 30_000,
     cleanup: () => {
       try {

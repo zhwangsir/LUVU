@@ -49,6 +49,17 @@ function getAllowedRoots(): string[] {
   return allowedRoots
 }
 
+/**
+ * v0.24: 追加允许的资源根目录（只用于用户显式在灵魂档案里配置的 VRM 模型所在目录）。
+ * 仍然保留路径白名单校验 —— 不是整盘放行。
+ */
+export function allowAssetRoot(dir: string): void {
+  if (!dir) return
+  const roots = getAllowedRoots()
+  const norm = resolve(dir) + sep
+  if (!roots.includes(norm)) roots.push(norm)
+}
+
 /** path 是否落在白名单根下 */
 function isAllowedPath(absPath: string): boolean {
   const norm = resolve(absPath) + sep

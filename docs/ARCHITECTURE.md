@@ -20,14 +20,14 @@
 ```
 Electron Main (Node) —— services + IPC + 窗口/托盘
   ↕ contextBridge IPC（shared/channels + preload）
-Electron Renderer (Vue 3 + Pinia + PixiJS Live2D)
+Electron Renderer (Vue 3 + Pinia + PixiJS Live2D + three / @pixiv/three-vrm VRM)
   ↕ 本地 HTTP（用户自配，可选）
 Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LLM / Embedding endpoint (OpenAI-compat / Anthropic / Ollama)
 ```
 
 - **主进程** `electron/src/main/`：`index.ts` 入口注册 24+ IPC 模块（`ipc/` 25 文件含 channel-helpers）与 15 个 service 目录。
 - **渲染层** `electron/src/renderer/src/` 五大域：
-  - `avatar/`：Live2DStage / Live2DInstance（多实例同框）/ StickerOverlay / render（live2d-renderer、cubism-multi-context、motion-player、expression-matcher）/ layout / interaction（alpha-hit、window-interaction）/ plan-executor。
+  - `avatar/`：Live2DStage / Live2DInstance（多实例同框）/ **VRMStage / VRMInstance（v0.24 3D 舞台，异步 chunk 按需加载）** / StickerOverlay / render（live2d-renderer、**vrm-renderer、vrm-expression、vrm-gestures**、cubism-multi-context、motion-player、expression-matcher）/ layout / interaction（alpha-hit、window-interaction）/ plan-executor / **avatar-mode（2D↔3D 切换）**。
   - `brain/`：dialog store（流式 + tool loop + RAG 注入）、parser、token-estimate、dialog-export。
   - `presence/`：speech store（TTS 队列 + wlipsync 嘴型）、stt（Web Speech）。
   - `hands/`：approval-store。
@@ -36,6 +36,18 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 - **共享层** `electron/src/shared/`：types、tools、motion、attention、api.ts、25 个 channel 域（`channels/`），main / preload / renderer 共用类型契约。
 - **workspace 子包**：`packages/motion-factory`（motion3.json encoder / validator / scorer）、`packages/soul-loader`（soul 加载 / 迁移 / diff / merger / system-prompt）。
 - **sidecar** `sidecar/qwen-tts-server/`：FastAPI，`main.py` + `backends/{cosyvoice,f5tts,rvc}.py`；edge-tts 与 OpenAI-compat TTS 内置于 main.py。**主进程当前不会自动拉起 sidecar**，需手动启动并在 设置→声音 填 `tts_sidecar_url`。
+
+### 2.1 双形象舞台：2D Live2D + 3D VRM（v0.24）
+
+- **切换真源**：灵魂档案 `identity.yaml` 的 `avatar.type`（`live2d` 默认 / `vrm`）+ `avatar.vrm_model_path`。`App.vue` 按 `avatarMode` 二选一挂载 `Live2DStage`（原路径一行不变）或 `VRMStage`（`defineAsyncComponent` 按需加载，three/three-vrm 独立 chunk，2D 用户首屏零额外开销）。入口：右键菜单「切到 3D/2D 形象」、托盘、设置 → 立绘 →「3D 形象 (VRM)」、VRM 缺模型卡片按钮。
+- **VRMRenderer**（`avatar/render/vrm-renderer.ts`）：`GLTFLoader` + `VRMLoaderPlugin`（three-vrm 3.7，VRM 0.x / 1.0 同一条加载链路；`VRMUtils.rotateVRM0` 统一朝向）；透明背景 WebGLRenderer（`preserveDrawingBuffer` 供 AlphaSampler 命中）、透视相机、半球光+主光+补光；模型按包围盒归一化到 1.0 高、默认占屏约 52%（与 Live2D 默认半屏高一致），支持 `scale` / `offset` 与偏好持久化（key `vrm:<characterId>`）。
+- **表情与口型**（`vrm-expression.ts` 纯函数 + 通道适配）：wlipsync 五元音 `A/I/U/E/O → aa/ih/ou/ee/oh`（按最强元音归一到 mouthOpen；五元音全 0 时 `aa` 兜底）；情绪 `happy/angry/surprise/shy/tease/sleepy/missing/anxious/neutral → happy/angry/surprised/relaxed/sad` 配比 × `(0.3+0.7×intensity)`；每帧指数平滑写入。通道优先 `VRMExpressionManager`（VRM 1.0 原生；three-vrm v3 加载 VRM 0.x 时也把 `blendShapeMaster` 归一化成它），回退 `blendShapeMaster`（VRM 0.x 原始 `blendShapeGroup.setValue` + preset 名映射 joy/sorrow/fun/a/i/u/e/o），都没有则 no-op 不崩。
+- **待机与动作**：`vrm-gestures.ts` 程序化动作库（happy_bounce / angry_stomp / nod / shake / shy_tilt / surprise_jump / wink_tilt / sleepy_sway / wave / hover_react），用归一化人形骨骼小幅欧拉增量 + 整体位移，缺骨骼自动跳过；每帧重置到初始四元数后叠加呼吸/放松站姿（手臂下垂）/头颈辅助朝向/手势。自动眨眼（随机 2.2–5.5s，150ms 曲线）。模型内嵌 glTF 动画（如有）走 `AnimationMixer`，`playAnimation()` 按需播放，播放期间让位给动画。`plan-executor` 通过结构契约 `StageRenderer { setGaze, playMotionGroup, playTemplate? }` 接入：VRM 实现 `playMotionGroup`（Live2D group 名 → 手势）与 `playTemplate`（动作工坊模板 id → 手势），Live2D 无 `playTemplate` → 原路径不变。情绪变化（intensity>0.4，1.5s 冷却）附带对应小动作。
+- **视线跟随**：`avatar:mouse-inside`（主进程 50ms cursor poll）→ `setPointerFromClient` → 归一化指针平滑 → `VRMLookAt.target` 放在头部前上方偏移位置（模型面 +Z，相机在 +Z），同时头颈做小幅辅助朝向；`setGaze(x,y)` 兼容 plan-executor 的 `glance_at_screen` / `look_back_to_master`。
+- **交互复用**：`WindowInteraction` 与 `AlphaSampler` 直接复用（`AlphaSampler` 参数放宽为结构契约 `AlphaSource`，`WindowInteraction` 的 `renderer` 字段类型放宽为 unknown，`isOverUiElement` 增加 `.vrm-stage` 同 `.live2d-stage` 放行）；`avatar:zoom` / `avatar:move` / `avatar:reload-model` / `avatar:lipsync` / `avatar:vowel-weights` / `brain:emotion-changed` / `attention:execute-plan` 全部同一套总线；`avatar:head-pos` 通过头骨投影让对话气泡跟随 3D 头顶。
+- **模型库与缺模型提示**：主进程 `services/vrm-library.ts` + `ipc/vrm.ts`（`vrm:list / resolve / pick / import-paths / reveal-dir`）：模型库存 `~/.luvu/vrm-models/`；相对路径限制在库内（防穿越），绝对路径仅把该文件所在目录追加进 `luvu-asset://` 白名单；`.vrm` 扩展名 + 500MB 上限校验。缺模型/坏文件返回 `{ code, reason }`，`VRMInstance` 显示明确中文提示卡片 +「去设置选择模型 / 切回 2D 形象」按钮，不白屏。
+- **多灵魂同框（扩展）**：3D 舞台默认单灵魂；`VRMStage` 的 `renderList` = active + mounted 中 `avatar_type==='vrm'` 且带 `vrm_model_path` 的角色，复用 `computeInstanceLayout` / `computeVisualState` 横排等分与视觉降级；不与 Live2D 混排。非 active 实例只做待机/眨眼/呼吸与渲染，不抢口型/情绪/视线/缩放。
+- **可测性**：`VRMStage` 挂载 `window.__luvuVrm` 只读调试句柄（`getState()` 返回版本/通道/表情权重/视线 yaw·pitch/手势等快照，`emit()` 注入总线事件，`playGesture/playAnimation`），卸载即移除；`LUVU_USER_DATA_DIR` 环境变量可隔离数据目录（e2e 用临时目录，不碰真实 `~/.luvu`）。
 
 ## 3. 主体性循环
 

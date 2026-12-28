@@ -31,6 +31,7 @@ interface TrayActionItem {
 const FORWARD_ITEMS: TrayActionItem[] = [
   { id: 'chat', label: '打开对话' },
   { id: 'pick-character', label: '切换角色' },
+  { id: 'toggle-avatar-mode', label: '切换 2D / 3D 形象' },
   { id: 'sep1', label: '', separator: true },
   { id: 'library', label: '资源商店' },
   { id: 'creator-studio', label: '创作工坊' },

@@ -20,6 +20,10 @@
 | `avatar.model_dir` / `avatar.model_file` | 使用的 Live2D 模型（相对 search_paths） |
 | `avatar.scale` / `avatar.offset_y` | 渲染缩放与垂直偏移 |
 | `avatar.search_paths` | 模型搜索根列表（支持 `${PROJECT_ROOT}` / `${HOME}` 变量） |
+| `avatar.type` | v0.24：形象类型 —— `live2d`（默认，2D 立绘）或 `vrm`（3D VRM 舞台）；缺省/非法值按 `live2d` 处理，旧档案行为不变 |
+| `avatar.vrm_model_path` | v0.24：3D 形象模型路径（VRM 0.x / 1.0）：相对 `~/.luvu/vrm-models/` 的文件名，或绝对路径；`avatar.type: vrm` 时生效 |
+
+> 2D 与 3D 是同一灵魂的两套身体配置：`avatar.type` 只决定当前挂哪个舞台（Live2D 或 VRM），`model_dir/model_file` 与 `vrm_model_path` 同时保留，右键菜单 / 设置里一键切换不会丢另一套配置，也不影响人格、记忆、音色与对话历史。
 
 ## 3. personality.yaml
 

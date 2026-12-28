@@ -241,6 +241,7 @@ import {
   soulChangeLogList,
 } from '@shared/channels/soul-change-log'
 import { soulLearnerSync } from '@shared/channels/soul-learner'
+import { vrmImportPaths, vrmList, vrmPick, vrmResolve, vrmRevealDir } from '@shared/channels/vrm'
 
 interface ChunkListener {
   (chunk: IpcStreamChunk): void
@@ -460,6 +461,13 @@ const api: LuvuApi = {
       ipcRenderer.on('character:switched', handler)
       return () => ipcRenderer.off('character:switched', handler)
     },
+  },
+  vrm: {
+    list: () => invokeChannel(vrmList, undefined as never),
+    resolve: (modelPath: string) => invokeChannel(vrmResolve, modelPath),
+    pick: () => invokeChannel(vrmPick, undefined as never),
+    importPaths: (paths: string[]) => invokeChannel(vrmImportPaths, paths),
+    revealDir: () => invokeChannel(vrmRevealDir, undefined as never),
   },
   soul: {
     load: () => invokeChannel(soulLoad, undefined as never),

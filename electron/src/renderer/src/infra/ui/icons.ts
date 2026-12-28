@@ -18,3 +18,5 @@ export const iconPin = `<svg ${STROKE}><path d="M12 2v6"/><path d="m6 8 6-6 6 6"
 export const iconMinus = `<svg ${STROKE}><path d="M5 12h14"/></svg>`
 
 export const iconX = `<svg ${STROKE}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`
+/** v0.24: 3D 立方体图标 —— 2D/3D 形象切换菜单项 */
+export const iconCube = `<svg ${STROKE}><path d="M12 2 3 7v10l9 5 9-5V7z"/><path d="m3 7 9 5 9-5"/><path d="M12 12v10"/></svg>`

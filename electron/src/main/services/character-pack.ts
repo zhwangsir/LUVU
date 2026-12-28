@@ -281,6 +281,9 @@ export function importCharacterPack(
       : {}
   const modelDir = typeof avatarObj.model_dir === 'string' ? avatarObj.model_dir : ''
   const modelFile = typeof avatarObj.model_file === 'string' ? avatarObj.model_file : ''
+  // v0.24: 保留 3D 形象元数据（identity.yaml 里的 avatar.type / vrm_model_path）
+  const avatarType = avatarObj.type === 'vrm' ? ('vrm' as const) : ('live2d' as const)
+  const vrmModelPath = typeof avatarObj.vrm_model_path === 'string' ? avatarObj.vrm_model_path.slice(0, 400) : ''
   const callMaster =
     typeof identityObj.call_master_as === 'string' ? identityObj.call_master_as : ''
 
@@ -294,6 +297,8 @@ export function importCharacterPack(
       call_master_as: (callMaster || '主人').slice(0, MAX_IMPORT_NAME_LEN),
       live2d_model_dir: (modelDir || 'HuTao-Live2D').slice(0, 200),
       live2d_model_file: (modelFile || 'Hu Tao.model3.json').slice(0, 200),
+      avatar_type: avatarType,
+      ...(vrmModelPath ? { vrm_model_path: vrmModelPath } : {}),
       template: 'custom',
     })
   } catch (e) {

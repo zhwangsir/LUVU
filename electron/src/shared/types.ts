@@ -1,6 +1,7 @@
 /**
  * 主进程 ↔ 渲染进程共享类型。
  */
+import type { AvatarType } from './avatar'
 
 export type LlmProvider = 'anthropic' | 'openai_compat' | 'ollama'
 
@@ -192,6 +193,16 @@ export interface SoulConfig {
     scale: number
     offset_y: number
     search_paths: string[]
+    /**
+     * v0.24: 形象类型 — 'live2d'（默认，2D 立绘）或 'vrm'（3D VRM 舞台）。
+     * 缺省按 live2d 处理，保证旧灵魂档案行为不变。
+     */
+    type?: AvatarType
+    /**
+     * v0.24: 3D 形象模型路径（VRM 0.x / 1.0）。
+     * 相对路径解析到 ~/.luvu/vrm-models/，也接受绝对路径。
+     */
+    vrm_model_path?: string
   }
   /** v0.15 B1: few-shot 示范对话，LLM 学习角色语气的最高 ROI 手段 */
   example_dialogues?: Array<{

@@ -56,6 +56,14 @@ export interface Character {
   live2d_model_dir: string
   live2d_model_file: string
 
+  /**
+   * v0.24: 形象类型（缺省 live2d）。与 active 角色灵魂 identity.yaml 的 avatar.type 同步，
+   * 用于多灵魂同框时判断哪些 mounted 角色上 VRM 3D 舞台（不与 Live2D 混排）。
+   */
+  avatar_type?: 'live2d' | 'vrm'
+  /** v0.24: VRM 模型路径（相对 ~/.luvu/vrm-models/ 或绝对路径），多 VRM 同框时非 active 实例用 */
+  vrm_model_path?: string
+
   /** RVC 音色 id（空 = 用纯 TTS 不走 RVC） */
   rvc_voice?: string
 
@@ -93,6 +101,10 @@ export interface CreateCharacterInput {
   template: SoulTemplate
   live2d_model_dir: string
   live2d_model_file: string
+  /** v0.24: 形象类型（可选，缺省 live2d） */
+  avatar_type?: 'live2d' | 'vrm'
+  /** v0.24: VRM 模型路径（可选） */
+  vrm_model_path?: string
   rvc_voice?: string
   llm_override?: CharacterLlmOverride
   scene?: CharacterScene

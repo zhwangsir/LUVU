@@ -37,7 +37,12 @@ export function getPaths(): LuvuPaths {
 
   const home = homedir()
   const homeData = join(home, '.luvu')
-  const userDataDir = ensureDir(existsSync(homeData) ? homeData : app.getPath('userData'))
+  // v0.24: 测试/多实例隔离 —— LUVU_USER_DATA_DIR 显式指定数据目录（e2e 用临时目录，不碰真实 ~/.luvu）。
+  // 未设置时行为与之前完全一致：~/.luvu 优先，否则 Electron userData。
+  const envDataDir = process.env.LUVU_USER_DATA_DIR?.trim()
+  const userDataDir = ensureDir(
+    envDataDir ? resolve(envDataDir) : existsSync(homeData) ? homeData : app.getPath('userData'),
+  )
 
   // 项目根：开发期为 cwd，生产期 process.resourcesPath
   const projectRoot = app.isPackaged

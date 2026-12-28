@@ -63,6 +63,8 @@ export default defineConfig({
             if (id.includes('node_modules')) {
               if (id.includes('pixi.js') || id.includes('@pixi')) return 'vendor-pixi'
               if (id.includes('pixi-live2d-display')) return 'vendor-live2d'
+              // v0.24: three + @pixiv/three-vrm 独立 chunk（VRMStage 异步加载 → 2D 用户不下载不解析）
+              if (id.includes('/three/') || id.includes('@pixiv/three-vrm')) return 'vendor-three'
               if (id.includes('/vue/') || id.includes('@vue/') || id.includes('pinia') || id.includes('mitt')) {
                 return 'vendor-vue'
               }

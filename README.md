@@ -28,7 +28,7 @@
 
 ## 五大域
 
-avatar（Live2D + 透明置顶）/ brain（多 LLM provider + RAG）/ presence（TTS sidecar + RVC）/ hands（MotionFactory + agent + Comfy）/ attention（PerceptionBus）
+avatar（Live2D 2D + VRM 3D 双舞台 + 透明置顶）/ brain（多 LLM provider + RAG）/ presence（TTS sidecar + RVC）/ hands（MotionFactory + agent + Comfy）/ attention（PerceptionBus）
 
 ## 启动
 
@@ -47,6 +47,16 @@ pnpm install 后 pnpm dev。根脚本还有 build / typecheck / test / package:m
 3. 重启 / 重扫模型，或在运行时把模型 `.zip` / 目录拖进窗口
 
 模型授权见 LICENSE 与 Live2D 官方条款（HuTao 等第三方模型仅个人使用，不要分发）。
+
+### 3D 形象 VRM（可选，不入仓）
+
+同一灵魂可同时拥有 2D Live2D 与 3D VRM 形象（`three` + `@pixiv/three-vrm`，均 MIT；支持 VRM 0.x / 1.0）：
+
+- **切形象**：右键人物 →「切到 3D 形象 (VRM)」/「切到 2D 形象 (Live2D)」，或 设置 → 立绘 →「3D 形象 (VRM)」。只改灵魂档案 `avatar.type`（`live2d` 默认 / `vrm`）与 `avatar.vrm_model_path`，同一灵魂 / 记忆 / 音色不变。
+- **装模型**：把 `.vrm` 拖进窗口，或 设置 → 立绘 → 3D 形象 →「选择 .vrm 文件…」，复制进 `~/.luvu/vrm-models/`（`*.vrm` 已进 `.gitignore`，不入库）。
+- **3D 能力**：口型（wlipsync 五元音 → aa/ih/ou/ee/oh）、情绪表情（happy/angry/sad/relaxed/surprised）、自动眨眼、呼吸、视线跟随鼠标、程序化动作（点头/摇头/挥手/开心弹跳/害羞/惊讶/困倦/眨眼歪头）、模型内嵌 glTF 动画（如有）；滚轮缩放 / 拖拽 / 右键 / 透明区穿透与 Live2D 一致；缺模型显示明确提示卡片而不是白屏。
+- **多 VRM 同框（扩展）**：默认单灵魂；mounted 里 `avatar_type: "vrm"` 且有 `vrm_model_path` 的多个角色可横排同框（不与 Live2D 混排）。
+- **开发验证**：`pnpm -F luvu-electron fetch-vrm-sample` 把 three-vrm 自带 MIT 示例 VRM 下载到 `electron/e2e/.fixtures/`（gitignore，不入库），随后 `pnpm -F luvu-electron e2e` 跑真机验收。
 
 ### TTS sidecar（可选）
 
@@ -68,7 +78,7 @@ pnpm install 后 pnpm dev。根脚本还有 build / typecheck / test / package:m
 
 ## 架构摘要
 
-Renderer：Vue 3 + Pinia + PixiJS Live2D。Main：LLM 路由、SQLite per-character、PerceptionBus、ComfyUI client、agent loop。Sidecar（可选 Python）：edge-tts / CosyVoice / F5-TTS / RVC。
+Renderer：Vue 3 + Pinia + PixiJS Live2D + three / @pixiv/three-vrm（VRM 舞台按需异步加载）。Main：LLM 路由、SQLite per-character、PerceptionBus、ComfyUI client、agent loop。Sidecar（可选 Python）：edge-tts / CosyVoice / F5-TTS / RVC。
 
 ## 版本路线（DEVELOPMENT / 原 README）
 
@@ -76,6 +86,7 @@ M0-M6 完成；M7 创造完成；M8 灵魂社会 0.22 收口（多灵魂同框 G
 
 ### 近期变化（v0.23 开发中，未发版 / 未打 tag）
 
+- **VRM 3D 舞台（v0.24）**：新增 `VRMStage / VRMInstance / VRMRenderer / vrm-expression / vrm-gestures` 与主进程 `vrm-library` / `vrm:*` IPC；同一灵魂 2D ↔ 3D 切换（右键菜单 / 托盘 / 设置 / 缺模型卡片一键切回）；表情与五元音口型接 VRM `expressionManager` / VRM 0.x `blendShapeMaster`；呼吸·眨眼·视线跟随·程序化动作·内嵌动画；缺模型明确提示；可选多 VRM 同框；示例 VRM 本地下载不入库。
 - 记忆与 RAG 真落地：OpenAI-compat `/v1/embeddings` 真语义向量 + 旧记忆自动重嵌入迁移 + 跨灵魂事件真 embedding；LLM 结构化记忆抽取（失败回退启发式）；dailyReflection 真总结 + 主进程定时器 + 设置入口；设置面板新增 Embedding 配置。
 - OpenAI-compat tool_calls 严格序列修复（回流 tool_results 时保留真实 function.name / arguments）。
 - 旧文档提炼为 `docs/` 四份现行文档；校正 README / DEVELOPMENT / sidecar 文档与代码不一致处（sidecar 不自动拉起等）。

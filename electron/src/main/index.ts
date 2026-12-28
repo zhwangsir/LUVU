@@ -56,6 +56,7 @@ import { registerEvalIpc } from './ipc/eval'
 import { registerCharacterPackIpc } from './ipc/character-pack'
 import { registerSoulChangeLogIpc } from './ipc/soul-change-log'
 import { registerSoulLearnerIpc } from './ipc/soul-learner'
+import { registerVrmIpc } from './ipc/vrm'
 import {
   startDailyReflectionScheduler,
   stopDailyReflectionScheduler,
@@ -161,6 +162,7 @@ app.whenReady().then(() => {
   registerCharacterPackIpc(getMainWindow)
   registerSoulChangeLogIpc()
   registerSoulLearnerIpc()
+  registerVrmIpc(getMainWindow)
 
   // v0.23：每日反思定时器（启动 60s 后检查一次 + 每 30 分钟检查；按本地自然日幂等，跨天生成新反思）
   startDailyReflectionScheduler()
