@@ -577,6 +577,16 @@ export interface LuvuApi {
       sidecar?: string
     }>
   }
+  /** v0.24：语音识别（OpenAI 兼容 /v1/audio/transcriptions，如 Qwen3-ASR） */
+  asr: {
+    transcribe(payload: { audio_base64: string; mime?: string; language?: string }): Promise<{
+      ok: boolean
+      text?: string
+      reason?: string
+      code?: string
+      status?: number
+    }>
+  }
   history: {
     listRecent(limit?: number): Promise<
       Array<{

@@ -14,10 +14,12 @@ import { OpenAiCompatProvider, toOpenAITool } from './openai-compat'
 import type { ChatStreamEvent } from './types'
 
 // mock loadConfig + chinese-models 让 chatStream 不卡 enhance
+const h = vi.hoisted(() => ({ disableThinking: false }))
 vi.mock('../config-store', () => ({
   loadConfig: vi.fn(() => ({
     openai_compat_merge_system: true,
     chinese_llm_enhance: false,
+    llm_disable_thinking: h.disableThinking,
   })),
 }))
 
@@ -293,6 +295,36 @@ describe('OpenAiCompatProvider tool_calls 流式累积', () => {
     const toolMsg = body.messages[toolIdx] as { content?: string; tool_call_id?: string }
     expect(toolMsg.tool_call_id).toBe('call_abc')
     expect(toolMsg.content).toBe('已画好一张「happy」贴纸')
+  })
+
+  it('v0.24 llm_disable_thinking：默认不带 chat_template_kwargs；开启后带 enable_thinking=false', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(async () =>
+        makeSseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]),
+      )
+    global.fetch = fetchMock
+    try {
+      h.disableThinking = false
+      await provider.chatStream(
+        [{ role: 'user', content: 'hi' }],
+        { model: 'test-model', temperature: 0.7 },
+        (evt) => events.push(evt),
+      )
+      const bodyOff = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string) as Record<string, unknown>
+      expect(bodyOff.chat_template_kwargs).toBeUndefined()
+
+      h.disableThinking = true
+      await provider.chatStream(
+        [{ role: 'user', content: 'hi' }],
+        { model: 'test-model', temperature: 0.7 },
+        (evt) => events.push(evt),
+      )
+      const bodyOn = JSON.parse(fetchMock.mock.calls[1]![1]!.body as string) as Record<string, unknown>
+      expect(bodyOn.chat_template_kwargs).toEqual({ enable_thinking: false })
+    } finally {
+      h.disableThinking = false
+    }
   })
 
   it('v0.23 tool_results 未带 name/arguments → 兜底 unknown / {}（向后兼容旧调用方）', async () => {

@@ -137,14 +137,13 @@ async function probeTtsInitial(c: typeof cfg.config & object): Promise<void> {
     : c.tts_sidecar_url
   if (!ttsUrl) return
   try {
-    const r = await fetch(`${ttsUrl.replace(/\/+$/, '')}/`, {
-      signal: AbortSignal.timeout(2000),
-    })
+    // v0.24：统一走主进程探测（sidecar: /healthz；openai_compat: /health + /v1/audio/voices 鉴权检查）
+    const r = await window.api.tts.probe()
     if (!mounted) return
     bus.emit('service:status', {
       service: 'tts',
       status: r.ok ? 'ok' : 'down',
-      ...(!r.ok && { reason: `HTTP ${r.status}` }),
+      ...(!r.ok && { reason: (r.reason ?? 'unreachable').slice(0, 100) }),
     })
   } catch (e) {
     if (!mounted) return
@@ -241,7 +240,7 @@ function currentConfigHint(svc: 'llm' | 'tts' | 'vision'): string {
         : []
     if (list.length === 0) return ''
     const more = list.length > 1 ? ` (+${list.length - 1} fallback)` : ''
-    return `sidecar: ${list[0]}${more}`
+    return `TTS: ${list[0]}${more}`
   }
   // vision
   if (c.vision_model) return `模型: ${c.vision_model}`

@@ -31,6 +31,7 @@ const h = vi.hoisted(() => ({
   realEmbed: false,
   hitScore: 0.9,
   recentTurns: [] as Array<Record<string, unknown>>,
+  embedCalls: [] as Array<{ text: string; opts: { query?: boolean } | undefined }>,
 }))
 
 vi.mock('./memory-store', () => ({
@@ -84,7 +85,8 @@ vi.mock('./llm', () => ({
 
 vi.mock('./embeddings', () => ({
   fallbackEmbedding: vi.fn(() => [0.5, 0.5]),
-  embedTextDetailed: vi.fn(async () => {
+  embedTextDetailed: vi.fn(async (text: string, opts?: { query?: boolean }) => {
+    h.embedCalls.push({ text, opts })
     if (h.realEmbed) return { vector: [1, 0.2, 0.3], real: true }
     return { vector: [0.5, 0.5], real: false }
   }),
@@ -216,6 +218,7 @@ describe('ensureMemoryEmbeddings + buildRagContext', () => {
     h.active = { id: 'c1', name: 'Luvu', call_master_as: '主人' }
     h.realEmbed = false
     h.hitScore = 0.9
+    h.embedCalls = []
   })
 
   it('hash 模式（未配 embedding）→ 仍返回 RAG 文本（保留 v0.22 行为）', async () => {
@@ -231,6 +234,8 @@ describe('ensureMemoryEmbeddings + buildRagContext', () => {
     const ctx = await buildRagContext('我是做什么的', 5)
     expect(ctx).toContain('# 关于 主人（长期记忆，相关度排序）')
     expect(ctx).toContain('主人是程序员')
+    // v0.24：检索 query 必须带 query:true（f16le 协议据此区分 query/document 两侧嵌入）
+    expect(h.embedCalls[h.embedCalls.length - 1]).toEqual({ text: '我是做什么的', opts: { query: true } })
   })
 
   it('真 embedding 模式：旧 32 维 hash 记忆被重嵌入为当前维度', async () => {

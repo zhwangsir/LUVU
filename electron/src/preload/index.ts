@@ -38,6 +38,7 @@ import {
   mcpUnregister,
 } from '@shared/channels/mcp'
 import { ttsListRvcVoices, ttsProbe, ttsSpeak } from '@shared/channels/tts'
+import { asrTranscribe } from '@shared/channels/asr'
 import {
   attentionGetConfig,
   attentionRecentPlans,
@@ -490,6 +491,10 @@ const api: LuvuApi = {
     speak: (payload) => invokeChannel(ttsSpeak, payload),
     probe: () => invokeChannel(ttsProbe, undefined as never),
     listRvcVoices: () => invokeChannel(ttsListRvcVoices, undefined as never),
+  },
+  // v0.24：语音识别走主进程转发到配置的 OpenAI 兼容 ASR 端点（不把密钥放渲染层）
+  asr: {
+    transcribe: (payload) => invokeChannel(asrTranscribe, payload),
   },
   history: {
     listRecent: (limit) => invokeChannel(historyListRecent, limit),

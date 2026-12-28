@@ -36,11 +36,11 @@ afterEach(() => {
 })
 
 describe('autoDetectLlm', () => {
-  it('全部失败 → found 空 / failed 4 条', async () => {
+  it('全部失败 → found 空 / failed 5 条', async () => {
     setupMockFetch([]) // 所有都 reject
     const r = await autoDetectLlm()
     expect(r.found).toEqual([])
-    expect(r.failed.length).toBe(4)
+    expect(r.failed.length).toBe(5)
     expect(r.totalMs).toBeGreaterThanOrEqual(0) // mock 几乎瞬间完成
   })
 
@@ -56,7 +56,32 @@ describe('autoDetectLlm', () => {
     expect(r.found.length).toBe(1)
     expect(r.found[0]!.label).toBe('LM Studio')
     expect(r.found[0]!.models).toEqual(['qwen3-32b', 'llama3-70b'])
-    expect(r.failed.length).toBe(3) // ollama/vllm/llama.cpp 仍失败
+    expect(r.failed.length).toBe(4) // ollama / 8000 / 8001 / llama.cpp 仍失败
+  })
+
+  it('oMLX 在默认端口 8000（owned_by=omlx）→ 标签识别为 oMLX', async () => {
+    setupMockFetch([
+      {
+        url: '127.0.0.1:8000',
+        status: 200,
+        body: { data: [{ id: 'Qwen4-35B-A3B-Uncensored-MLX-oQ4e-MTP', owned_by: 'omlx' }] },
+      },
+    ])
+    const r = await autoDetectLlm()
+    expect(r.found.length).toBe(1)
+    expect(r.found[0]!.label).toBe('oMLX')
+    expect(r.found[0]!.endpoint).toBe('http://127.0.0.1:8000/v1')
+    expect(r.found[0]!.models).toEqual(['Qwen4-35B-A3B-Uncensored-MLX-oQ4e-MTP'])
+  })
+
+  it('oMLX 备用端口 8001 也在探测范围内', async () => {
+    setupMockFetch([
+      { url: '127.0.0.1:8001', status: 200, body: { data: [{ id: 'm', owned_by: 'omlx' }] } },
+    ])
+    const r = await autoDetectLlm()
+    expect(r.found.length).toBe(1)
+    expect(r.found[0]!.label).toBe('oMLX')
+    expect(r.found[0]!.endpoint).toBe('http://127.0.0.1:8001/v1')
   })
 
   it('多个 endpoint 都活 → 按 latency 排序', async () => {

@@ -142,8 +142,20 @@ class EdgeTtsBackend(Backend):
         return buf.getvalue()
 
 
+def _env_trim(name: str) -> str:
+    """读取环境变量并去空白（未设置 → 空串）。"""
+    return (os.environ.get(name) or "").strip()
+
+
 class OpenAiCompatBackend(Backend):
-    """转发到 OpenAI-compatible TTS 端点（如 fish-speech / coqui-tts 等）。"""
+    """转发到 OpenAI-compatible TTS 端点（如 VoiceStudio / fish-speech / coqui-tts 等）。
+
+    v0.24：支持可选 Bearer 鉴权。密钥来自环境变量（每次调用时读取，便于不改代码切换部署）：
+      - LUVU_TTS_OPENAI_API_KEY（优先）
+      - LUVU_TTS_API_KEY（兼容通用名）
+    默认空 = 不发送 Authorization 头（免鉴权 / 仅 Tailscale 可达的部署无需密钥）。
+    可选 LUVU_TTS_OPENAI_VOICE 强制覆盖 voice（如 VoiceStudio 的 "default"）。
+    """
 
     name = "openai_compat"
 
@@ -156,16 +168,28 @@ class OpenAiCompatBackend(Backend):
     async def synthesize(self, text: str, voice: VoiceEntry) -> bytes:
         import httpx  # type: ignore
 
+        api_key = _env_trim("LUVU_TTS_OPENAI_API_KEY") or _env_trim("LUVU_TTS_API_KEY")
+        headers: dict = {}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        voice_override = _env_trim("LUVU_TTS_OPENAI_VOICE")
         async with httpx.AsyncClient(timeout=60.0) as client:
             r = await client.post(
                 self.endpoint,
                 json={
                     "model": self.model,
                     "input": text,
-                    "voice": voice.id,
+                    "voice": voice_override or voice.id,
                     "response_format": "mp3",
                 },
+                headers=headers,
             )
+            if r.status_code in (401, 403):
+                body = (r.text or "")[:300]
+                raise RuntimeError(
+                    f"openai_compat 端点 {self.endpoint} 鉴权失败 (HTTP {r.status_code}): {body} "
+                    "— 如服务要求 Bearer，请设置环境变量 LUVU_TTS_OPENAI_API_KEY"
+                )
             r.raise_for_status()
             return r.content
 

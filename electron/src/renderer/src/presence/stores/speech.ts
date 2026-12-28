@@ -26,6 +26,21 @@ export const useSpeechStore = defineStore('speech', () => {
   /** 新 speak 来时旧的合成结果 / 播放都失效 — 在「重启 stream」时 bump */
   let speakToken = 0
 
+  // v0.24：TTS 失败（含远程 401/403 鉴权）toast 明确提示；同因 15s 内不重复刷屏
+  let lastTtsToastAt = 0
+  let lastTtsToastReason = ''
+  function notifyTtsFailure(reason: string): void {
+    const now = Date.now()
+    if (reason === lastTtsToastReason && now - lastTtsToastAt < 15_000) return
+    lastTtsToastAt = now
+    lastTtsToastReason = reason
+    bus.emit('ui:toast', {
+      kind: 'warn',
+      message: `语音合成失败：${reason}`.slice(0, 260),
+      ttl_ms: 9000,
+    })
+  }
+
   // 流式状态
   let activeStream: string | null = null
   let buffer = ''
@@ -178,6 +193,7 @@ export const useSpeechStore = defineStore('speech', () => {
       result = await synthPromise
     } catch (e) {
       lastError.value = String(e)
+      notifyTtsFailure(String(e))
       // UX R21 fix: 真实 emit service:status, 替代 ServiceStatusPill toast 文本推断
       bus.emit('service:status', {
         service: 'tts',
@@ -189,6 +205,7 @@ export const useSpeechStore = defineStore('speech', () => {
     if (myToken !== speakToken) return
     if (!result.ok || !result.audio_b64) {
       lastError.value = result.reason ?? 'tts-failed'
+      notifyTtsFailure(result.reason ?? 'tts-failed')
       bus.emit('service:status', {
         service: 'tts',
         status: 'down',

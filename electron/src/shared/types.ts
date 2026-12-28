@@ -4,6 +4,15 @@
 
 export type LlmProvider = 'anthropic' | 'openai_compat' | 'ollama'
 
+/** v0.24：向量服务协议 — openai_compat 标准 /v1/embeddings；f16le 自定义 POST /embed */
+export type EmbeddingProvider = 'openai_compat' | 'f16le'
+
+/** v0.24：TTS 方案 — openai_compat = VoiceStudio 等 OpenAI 兼容 /v1/audio/speech */
+export type TtsProvider = 'edge' | 'sidecar' | 'openai_compat' | 'macos_say' | 'none'
+
+/** v0.24：ASR 方案 — openai_compat = Qwen3-ASR 等 /v1/audio/transcriptions；web_speech 可能走云端 */
+export type AsrProvider = 'openai_compat' | 'web_speech' | 'none'
+
 export interface RuntimeConfig {
   llm_provider: LlmProvider
   llm_endpoint: string
@@ -14,9 +23,25 @@ export interface RuntimeConfig {
    * 太小会「思考占满没答案」。本地部署不怕费 token → 默认给大。0/未设 = 用默认。
    */
   llm_max_tokens?: number
-  tts_provider: 'edge' | 'sidecar' | 'none'
-  /** v0.8.2: 支持 string（单 sidecar）或 string[]（按顺序 fallback：primary → backup → ...） */
+  /**
+   * v0.24：关闭思考模式。true 时 openai_compat 请求体附带
+   * chat_template_kwargs: { enable_thinking: false }（oMLX + Qwen4 已实测生效）。
+   * 默认 false；对不支持该扩展参数的端点保持关闭即可。
+   */
+  llm_disable_thinking?: boolean
+  tts_provider: TtsProvider
+  /**
+   * v0.8.2: 支持 string（单 sidecar）或 string[]（按顺序 fallback：primary → backup → ...）。
+   * v0.24：也是 OpenAI 兼容 TTS（tts_provider='openai_compat'，如 VoiceStudio）的端点配置。
+   */
   tts_sidecar_url: string | string[]
+  /**
+   * v0.24：OpenAI 兼容 TTS（VoiceStudio 等）的模型 / 音色 / Bearer 密钥。
+   * 密钥默认留空 = 不发送 Authorization（仅当配置或环境变量 LUVU_TTS_API_KEY 非空时才附带 Bearer）。
+   */
+  tts_model?: string
+  tts_voice?: string
+  tts_api_key?: string
   /**
    * v0.9: RVC voice conversion — 训练好的音色 id，对应 workstation 上 assets/weights/<id>.pth。
    * 非空时，sidecar 会先用底座 TTS 生成 wav 再交给 RVC 转音色。空 = 不启用 RVC。
@@ -49,8 +74,20 @@ export interface RuntimeConfig {
   emotion_decay_per_minute: number
   flip_probability: number
   emotion_voice_map: Record<string, string>
+  /** 向量服务协议：openai_compat（默认，标准 /v1/embeddings）| f16le（自定义 POST /embed） */
+  embedding_provider?: EmbeddingProvider
   embedding_endpoint: string
   embedding_model: string
+  /**
+   * v0.24：语音识别（ASR）。openai_compat = POST /v1/audio/transcriptions（如 white Qwen3-ASR）；
+   * web_speech 才用浏览器 Web Speech（可能走云端）；none 关闭。默认 openai_compat，不静默回退 Web Speech。
+   */
+  asr_provider?: AsrProvider
+  asr_endpoint?: string
+  asr_model?: string
+  asr_language?: string
+  /** 默认留空 = 不发送 Authorization；可回退环境变量 LUVU_ASR_API_KEY */
+  asr_api_key?: string
   /**
    * v0.7.5: OpenAI-compat 兼容模式 — 把 system message 合并到第一个 user message 前。
    * 默认 true，兼容 LM Studio 上的 Qwen/Llama 量化模型（jinja template bug）。

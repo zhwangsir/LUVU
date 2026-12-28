@@ -14,9 +14,15 @@ const DEFAULT: RuntimeConfig = {
   llm_api_key: '',
   // v0.21：thinking 模型需要大空间生成（推理+答案）；本地部署给大默认，可在设置调
   llm_max_tokens: 16000,
+  // v0.24：oMLX/Qwen4 等支持 chat_template_kwargs 的本地模型可关闭思考；默认关（兼容任意端点）
+  llm_disable_thinking: false,
   tts_provider: 'sidecar',
   // 默认留空 — 用户在 Settings 里配（或留空使用 macOS `say` fallback）
   tts_sidecar_url: '',
+  // v0.24：OpenAI 兼容 TTS（VoiceStudio 等）；密钥默认空 = 不发送 Authorization（可用环境变量 LUVU_TTS_API_KEY）
+  tts_model: 'omnivoice',
+  tts_voice: '',
+  tts_api_key: '',
   // v0.9: RVC 默认不启用（空 voice）。训练好后在设置里选
   rvc_voice: '',
   rvc_f0_up_key: 0,
@@ -54,8 +60,16 @@ const DEFAULT: RuntimeConfig = {
     sleepy: 'edge:zh-CN-XiaomoNeural',
     surprise: 'edge:zh-CN-XiaoxiaoNeural',
   },
+  // v0.24：默认仍是 OpenAI 兼容 /v1/embeddings；f16le = 自定义 POST /embed（texts/query → base64 f16le）
+  embedding_provider: 'openai_compat' as const,
   embedding_endpoint: '',
   embedding_model: '',
+  // v0.24：语音识别默认优先 OpenAI 兼容 ASR（/v1/audio/transcriptions），不静默回退 Web Speech
+  asr_provider: 'openai_compat' as const,
+  asr_endpoint: '',
+  asr_model: 'qwen3-asr-1.7b',
+  asr_language: 'zh',
+  asr_api_key: '',
   openai_compat_merge_system: true, // 兼容 LM Studio Qwen MoE jinja bug
   chinese_llm_enhance: true, // Phase 1 I: 国产模型反 SFT bias 默认开
   history_retention_days: 0, // 0 = 永久保留；用户可改 90/180/365

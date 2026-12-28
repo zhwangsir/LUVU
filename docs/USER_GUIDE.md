@@ -22,9 +22,11 @@ pnpm package:mac      # 打包 dmg（未签名；win/linux 同理）
 ## 2. 首次配置（Onboarding / 设置面板）
 
 1. **LLM（必需才可对话）**：设置 → 大脑：提供商（openai_compat / anthropic / ollama）、Endpoint（如 LM Studio `http://127.0.0.1:1234`、Ollama `http://127.0.0.1:11434/v1`）、Model、API Key（本地可留空）、max_tokens（thinking 模型如 Qwen3 / DeepSeek-R1 建议 8000~16000+）。
-2. **Embedding（可选，记忆语义检索）**：设置 → 大脑 → 「记忆检索 (Embedding)」填 Endpoint + Model（OpenAI 兼容 `/v1/embeddings`，如 `nomic-embed-text`、`bge-m3` 等）。留空则使用 32 维 hash 兜底（弱匹配）。
+2. **Embedding（可选，记忆语义检索）**：设置 → 大脑 → 「记忆检索 (Embedding)」选协议并填 Endpoint（+ Model）。`OpenAI 兼容` 走 `/v1/embeddings`（如 `nomic-embed-text`、`bge-m3` 等）；`f16le 自定义` 走 POST `/embed`（请求 `{"texts":[...],"query":bool}`，响应 `{"dim":512,"format":"f16le","vectors":[base64]}`，如 workstation:8388 的 bge-small-zh-v1.5）。留空则使用 32 维 hash 兜底（弱匹配）。
 3. **Live2D 模型（可选但建议）**：见 §3。
-4. **TTS（可选）**：不配则回退 macOS `say`；要更好音色装 sidecar（见 §5）。
+4. **语音 TTS / ASR（可选）**：设置 → 声音：
+   - TTS 方案选 `OpenAI 兼容 TTS` 填 Endpoint + Model（如 VoiceStudio `omnivoice`；默认不发 Bearer，填 `tts_api_key` 或环境变量 `LUVU_TTS_API_KEY` 才附带）；`sidecar` 模式见 §5；`macos_say` 为本地兜底；`none` 关闭。
+   - ASR 方案默认 `OpenAI 兼容 ASR`：填 Endpoint（如 Qwen3-ASR `http://host:3910`，或 VoiceStudio 3900 的 `/v1/audio/transcriptions`）+ Model + Language；默认不发 Bearer（`asr_api_key` / 环境变量 `LUVU_ASR_API_KEY`）。失败会在输入框和 toast 明确报错，不会悄悄改用 Web Speech；`web_speech` 需手动选择（可能走云端）。
 
 ## 3. Live2D 模型（不入仓）
 
@@ -64,7 +66,7 @@ bash sidecar/install.sh --reset    # 删除 venv 重装
 cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --host 127.0.0.1 --port 5050
 ```
 
-- 启动后到 设置 → 声音 填 `tts_sidecar_url`（支持填多个 URL 做 fallback，数组形式）；`tts_provider='sidecar'`。
+- 启动后到 设置 → 声音 填 `tts_sidecar_url`（支持填多个 URL 做 fallback，数组形式）；`tts_provider='sidecar'`。若 sidecar 用 `openai_compat` 转发远程 TTS（如 VoiceStudio），可设 `LUVU_TTS_OPENAI_ENDPOINT` / `LUVU_TTS_OPENAI_MODEL=omnivoice`，需要 Bearer 时设 `LUVU_TTS_OPENAI_API_KEY`（默认空 = 不发 Authorization）。
 - 探活：`curl http://127.0.0.1:5050/healthz`；音色列表：`/v1/voices`；RVC 音色：`/v1/rvc/voices`。
 - 接口：`POST /v1/audio/speech`（`{text, voice, emotion, backend?, rvc_voice?, rvc_f0_up_key?, ...}`）、`POST /v1/audio/clone`（multipart 上传样本注册音色）、`POST /v1/audio/register-batch`（批量目录注册）、`POST /v1/audio/transcribe`（本地转写）。
 - 后端：edge-tts（默认，需联网）、openai_compat（转发任意 OpenAI-compat `/v1/audio/speech`）、cosyvoice、f5tts、RVC 变声（`rvc_voice` 参数）。
@@ -110,7 +112,7 @@ cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --ho
 - **LLM 无响应 / 答非所问**：`curl <endpoint>/v1/models` 测连通；thinking 模型被推理占满 → 调大 max_tokens；OpenAI-compat 可试着关/开「合并 system 到 user」。
 - **记不住**：确认已在 设置 → 大脑 配 embedding（否则只有 hash 弱匹配）；查看 `~/.luvu/chars/<id>/memory.db` 是否有记录；每日反思需当天有对话或记忆。
 - **ComfyUI 不工作**：`curl http://<comfyui>/system_stats`；默认 checkpoint 需存在；t2v 需 ComfyUI 实例登录 Comfy 账号，否则报 Unauthorized。
-- **TTS 没声**：先确认 `tts_sidecar_url` 已填且 `curl http://127.0.0.1:5050/healthz` 通；不配时回退 macOS `say`。
+- **TTS 没声**：先确认 `tts_sidecar_url` 已填；`openai_compat` 模式下点 设置 → 声音 →「探测」看 `/health` 与 `/v1/audio/voices`（401/403 会明确提示填密钥或环境变量）；`sidecar` 模式确认 `curl http://127.0.0.1:5050/healthz` 通，不配时回退 macOS `say`。
 - **完全重置**：退出应用后 `mv ~/.luvu ~/.luvu.bak`，重启进入 onboarding。
 
 ## 10. 资源占用
