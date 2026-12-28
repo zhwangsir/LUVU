@@ -82,6 +82,8 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 - TTS：`tts_provider='openai_compat'`（v0.24 首发配置，POST `/v1/audio/speech`：model/input/voice/response_format/speed，适配 VoiceStudio + OmniVoice；Bearer 可选默认不发，`tts_api_key` 或环境变量 `LUVU_TTS_API_KEY`；失败返回清晰错误 + 渲染层 toast，不静默回退）、`sidecar`（本地 FastAPI + edge-tts / RVC，全失败 fallback macOS `say`）、`macos_say`（本地兜底）、`none`；sidecar 用 8 情绪 `emotion_voice_map`；mood-aware prosody；wlipsync AudioWorklet 5 元音嘴型。
 - ASR：`asr_provider='openai_compat'`（默认）—— `presence/stt/voice-asr.ts` 用 getUserMedia + Web Audio 录 WAV 16k 单声道 → IPC `asr:transcribe` → 主进程 `services/asr.ts` POST `/v1/audio/transcriptions`（multipart file/model/language/response_format，如 Qwen3-ASR；3900 VoiceStudio 同协议端点也可配）；Bearer 可选默认不发（`asr_api_key` / 环境变量 `LUVU_ASR_API_KEY`）；失败在输入框 placeholder + toast 清晰报错，**不静默回退 Web Speech**；`web_speech` 需显式选择（可能走云端）；旧 sidecar `/v1/audio/transcribe` faster-whisper 仍在。
+- 打断（barge-in 第一版，v0.24）：`presence/voice/barge-in.ts` 能量 VAD（RMS ≥ 0.045 连续 180ms，启动宽限 350ms）在 TTS 播放期间旁路监听麦克风；触发 → `speech.stop('barge-in')` 立即停播并丢弃剩余句 → `voice:listen-requested` 打开 InputBar 并自动开始录音。**不含回声消除**：外放可能被自己的播报声误触发（可设 `voice_barge_in=false` 关闭，建议戴耳机）。
+- 语音延迟：`presence/stores/voice-latency.ts` 记录最近一轮 `asrMs`（停止录音→识别文本）、`asrToLlmFirstMs`、`llmDoneToPlaybackMs`（可为负=首句提前开播）、`totalMs`（停止录音→播报结束；被打断则到打断时刻）与 `totalFromRecordStartMs`；显示在 设置→声音 与状态灯 TTS hover。
 
 ## 9. M8 多灵魂社会
 
@@ -93,7 +95,7 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 ## 10. 数据目录与配置
 
-- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens/llm_disable_thinking、embedding_provider/endpoint/model、tts_provider/tts_sidecar_url/tts_model/tts_voice/tts_api_key、asr_provider/asr_endpoint/asr_model/asr_language/asr_api_key、RVC 参数、comfyui_endpoint、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。语音密钥默认留空（不发送 Authorization），可回退环境变量 `LUVU_TTS_API_KEY` / `LUVU_ASR_API_KEY`。默认 `llm_provider='openai_compat'`、`embedding_provider='openai_compat'`，endpoint/model 留空等用户配置；`llm_disable_thinking=true` 时 openai_compat 请求附带 `chat_template_kwargs: { enable_thinking: false }`（oMLX + Qwen4 实测生效）。
+- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens/llm_disable_thinking、embedding_provider/endpoint/model、tts_provider/tts_sidecar_url/tts_model/tts_voice/tts_api_key、asr_provider/asr_endpoint/asr_model/asr_language/asr_api_key/voice_barge_in、RVC 参数、comfyui_endpoint、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。语音密钥默认留空（不发送 Authorization），可回退环境变量 `LUVU_TTS_API_KEY` / `LUVU_ASR_API_KEY`。默认 `llm_provider='openai_compat'`、`embedding_provider='openai_compat'`，endpoint/model 留空等用户配置；`llm_disable_thinking=true` 时 openai_compat 请求附带 `chat_template_kwargs: { enable_thinking: false }`（oMLX + Qwen4 实测生效）。
 - `~/.luvu/chars/<id>/`：`character.json`、`soul/*.yaml`、`memory.db`、`history.sqlite`、`preferences.json` 等。
 - `~/.luvu/history.sqlite`（无 active character 时兜底）、`stickers/`、`logs/main.log`（10MB 轮转 + 敏感字段 redact）、`voice_clones/`、`cosyvoice-repo/`、`models-tts/`、`install.log`、`window-state.json`。
 - 设置面板可改配置并支持导出/导入配置（SettingsPanel 底部「更多」相关入口）。

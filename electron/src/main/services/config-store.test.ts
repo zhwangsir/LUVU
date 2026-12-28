@@ -52,6 +52,7 @@ describe('loadConfig', () => {
     expect(cfg.asr_model).toBe('qwen3-asr-1.7b')
     expect(cfg.asr_language).toBe('zh')
     expect(cfg.asr_api_key).toBe('')
+    expect(cfg.voice_barge_in).toBe(true)
     expect(cfg.openai_compat_merge_system).toBe(true)
     expect(cfg.chinese_llm_enhance).toBe(true)
     expect(cfg.history_retention_days).toBe(0)

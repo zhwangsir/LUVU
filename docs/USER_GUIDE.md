@@ -27,6 +27,9 @@ pnpm package:mac      # 打包 dmg（未签名；win/linux 同理）
 4. **语音 TTS / ASR（可选）**：设置 → 声音：
    - TTS 方案选 `OpenAI 兼容 TTS` 填 Endpoint + Model（如 VoiceStudio `omnivoice`；默认不发 Bearer，填 `tts_api_key` 或环境变量 `LUVU_TTS_API_KEY` 才附带）；`sidecar` 模式见 §5；`macos_say` 为本地兜底；`none` 关闭。
    - ASR 方案默认 `OpenAI 兼容 ASR`：填 Endpoint（如 Qwen3-ASR `http://host:3910`，或 VoiceStudio 3900 的 `/v1/audio/transcriptions`）+ Model + Language；默认不发 Bearer（`asr_api_key` / 环境变量 `LUVU_ASR_API_KEY`）。失败会在输入框和 toast 明确报错，不会悄悄改用 Web Speech；`web_speech` 需手动选择（可能走云端）。
+   - 语音输入：点输入框麦克风开始录音，再点一次结束并自动发送（最长 60s）。
+   - 播报打断（barge-in 第一版）：默认开启，播报中检测到连续约 180ms 人声即停播并自动转入聆听；无回声消除，外放建议戴耳机，可在 设置→声音 关闭 `voice_barge_in`。
+   - 延迟显示：每轮语音结束后，设置→声音 的「上次语音链路延迟」与状态灯 TTS hover 会显示 录音结束→识别文本 / 识别完成→LLM 首字 / LLM 完成→开始出声 / 整轮总时长。
 
 ## 3. Live2D 模型（不入仓）
 

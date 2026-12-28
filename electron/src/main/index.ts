@@ -53,6 +53,7 @@ import { registerMotionEngineIpc } from './ipc/motion-engine'
 import { registerTriggerIpc } from './ipc/trigger'
 import { registerPerceptionIpc } from './ipc/perception'
 import { registerEmotionalIpc } from './ipc/emotional'
+import { registerAttentionIpc } from './ipc/attention'
 import { registerEvalIpc } from './ipc/eval'
 import { registerCharacterPackIpc } from './ipc/character-pack'
 import { registerSoulChangeLogIpc } from './ipc/soul-change-log'
@@ -144,6 +145,7 @@ app.whenReady().then(() => {
   registerSystemIpc(getMainWindow)
   registerTtsIpc()
   registerAsrIpc()
+  registerAttentionIpc()
   registerThumbsIpc()
   registerModelsIpc()
   registerOnlineIpc()

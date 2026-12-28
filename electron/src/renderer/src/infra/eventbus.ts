@@ -42,6 +42,10 @@ export type BusEventMap = {
   'presence:tts-start': { audio_url: string; emotion: EmotionId }
   'presence:tts-end': void
   'presence:stt-result': { text: string }
+  /** v0.24 第一版打断：播报中检测到人声 → 已停止播报，请求打开输入框并转入聆听 */
+  'voice:barge-in': { rms: number; latencyMs: number }
+  /** v0.24：请求开始聆听（barge-in 自动触发；InputBar 挂载/已挂载都能消费） */
+  'voice:listen-requested': { reason: 'barge-in' | 'manual' }
   /* 配置 */
   'infra:config-changed': void
   'infra:soul-reloaded': void

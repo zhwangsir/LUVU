@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useConfigStore } from '../stores/config'
+import { useVoiceLatencyStore } from '../../presence/stores/voice-latency'
 import { bus } from '../eventbus'
 import { useThemeMode } from './useThemeMode'
 import DiskUsageDialog from './DiskUsageDialog.vue'
@@ -20,6 +21,7 @@ const props = defineProps<{ initialTab?: SettingsTab }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'action', id: string): void }>()
 
 const cfg = useConfigStore()
+const voiceLatency = useVoiceLatencyStore()
 
 /**
  * v0.21 修复对比度：面板底色跟随 app 主题。
@@ -79,6 +81,7 @@ function blankConfig(): RuntimeConfig {
     asr_model: 'qwen3-asr-1.7b',
     asr_language: 'zh',
     asr_api_key: '',
+    voice_barge_in: true,
     openai_compat_merge_system: true,
     chinese_llm_enhance: true,
   }
@@ -283,6 +286,11 @@ function formatPct(e: Event): string {
 function formatHz(e: Event): string {
   const v = parseInt((e.target as HTMLInputElement).value, 10)
   return v >= 0 ? `+${v}Hz` : `${v}Hz`
+}
+/** v0.24：语音延迟展示（-1 之类负值表示提前/占位） */
+function fmtVoiceMs(v: number | undefined): string {
+  if (v === undefined) return '—'
+  return v < 0 ? `${v} ms（提前）` : `${Math.round(v)} ms`
 }
 
 async function refreshRvcVoices(): Promise<void> {
@@ -1171,6 +1179,45 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
           <span v-if="ttsHealth" :class="['result', ttsHealth.ok ? 'ok' : 'bad']">
             {{ ttsHealth.ok ? `✓ ${ttsHealth.status}` : `✗ ${ttsHealth.reason ?? ttsHealth.status}` }}
           </span>
+        </div>
+        <label>
+          <span>播报打断</span>
+          <div class="check-row">
+            <input
+              type="checkbox"
+              :checked="form.voice_barge_in !== false"
+              @change="(e) => { form.voice_barge_in = (e.target as HTMLInputElement).checked; markDirty() }"
+            />
+            <span class="check-label">
+              播报中检测到人声立即停播并转入聆听（barge-in）
+              <span class="check-hint">
+                第一版能量 VAD：无回声消除，外放时 LUVU 自己的声音可能误触发（建议戴耳机）；
+                连续约 180ms 人声才触发，播放开始后 350ms 为宽限期，仅检测到语音即停播。
+              </span>
+            </span>
+          </div>
+        </label>
+        <div v-if="voiceLatency.last" class="voice-latency">
+          <p class="hint" style="margin-bottom: 4px">
+            <b>上次语音链路延迟</b>
+            <template v-if="voiceLatency.last.interrupted">（被打断：{{ voiceLatency.last.interruptedBy }}）</template>
+            <template v-else-if="voiceLatency.last.asrError">（识别失败）</template>
+            <template v-else-if="voiceLatency.last.ttsError">（合成失败）</template>
+            <template v-else-if="voiceLatency.last.playbackEndAt">（已完成）</template>
+            <template v-else>（进行中…）</template>
+          </p>
+          <p v-if="voiceLatency.last.asrText" class="hint" style="margin: 0">识别文本：{{ voiceLatency.last.asrText }}</p>
+          <p class="hint" style="margin: 0">
+            录音结束 → 识别文本：{{ fmtVoiceMs(voiceLatency.last.asrMs) }} ·
+            识别完成 → LLM 首字：{{ fmtVoiceMs(voiceLatency.last.asrToLlmFirstMs) }} ·
+            LLM 完成 → 开始出声：{{ fmtVoiceMs(voiceLatency.last.llmDoneToPlaybackMs) }} ·
+            整轮总时长：{{ fmtVoiceMs(voiceLatency.last.totalMs) }}
+          </p>
+          <p v-if="voiceLatency.last.totalFromRecordStartMs !== undefined" class="hint" style="margin: 0">
+            从开始录音算整轮：{{ fmtVoiceMs(voiceLatency.last.totalFromRecordStartMs) }}
+          </p>
+          <p v-if="voiceLatency.last.asrError" class="hint" style="margin: 0; color: #c0392b">错误：{{ voiceLatency.last.asrError }}</p>
+          <p v-if="voiceLatency.last.ttsError" class="hint" style="margin: 0; color: #c0392b">TTS 错误：{{ voiceLatency.last.ttsError }}</p>
         </div>
       </section>
 

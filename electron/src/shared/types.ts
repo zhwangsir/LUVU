@@ -89,6 +89,11 @@ export interface RuntimeConfig {
   /** 默认留空 = 不发送 Authorization；可回退环境变量 LUVU_ASR_API_KEY */
   asr_api_key?: string
   /**
+   * v0.24：播报时允许语音打断（barge-in）—— 播放中检测到人声立即停播并转入聆听。
+   * 第一版用能量 VAD，不含回声消除；外放可能误触发，可关闭。默认 true。
+   */
+  voice_barge_in?: boolean
+  /**
    * v0.7.5: OpenAI-compat 兼容模式 — 把 system message 合并到第一个 user message 前。
    * 默认 true，兼容 LM Studio 上的 Qwen/Llama 量化模型（jinja template bug）。
    * 真 OpenAI / SiliconFlow 可关掉（它们对 system 支持完美）。
