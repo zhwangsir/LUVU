@@ -5,7 +5,7 @@
 ## 部署位置
 - **模型**：`workstation:C:\LUVU-rvc\assets\weights\<voice_id>.pth` (~50-80MB/个)
 - **索引**：`workstation:C:\LUVU-rvc\logs\<voice_id>\added_<voice_id>.index` (~300-500MB/个)
-- **sidecar API**：`GET http://127.0.0.1:8765/v1/rvc/voices` 列出全部
+- **sidecar API**：`GET http://127.0.0.1:5050/v1/rvc/voices` 列出全部
 
 ## 使用方法
 
@@ -19,7 +19,7 @@
 
 ### 方式 2：直接调 sidecar
 ```bash
-curl -X POST http://127.0.0.1:8765/v1/audio/speech \
+curl -X POST http://127.0.0.1:5050/v1/audio/speech \
   -H "content-type: application/json" \
   -d '{
     "text": "你想说的话",

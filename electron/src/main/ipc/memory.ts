@@ -10,6 +10,7 @@ import {
   searchMemories,
 } from '../services/memory-store'
 import { buildRagContext, dailyReflection, extractMemoriesFromTurn } from '../services/memory-extractor'
+import { embedText } from '../services/embeddings'
 import { getActiveCharacter, getCharacter } from '../services/character-store'
 import {
   memoryAdd,
@@ -36,13 +37,16 @@ export function registerMemoryIpc(): void {
     return a ? countMemories(a.id) : 0
   })
 
-  handleInvoke(memoryAdd, (payload) => {
+  handleInvoke(memoryAdd, async (payload) => {
     const a = getActiveCharacter()
     if (!a) return { ok: false, reason: 'no active' }
+    // v0.23：手动加记忆未带向量时自动补齐（真 embedding 或 hash 兜底），不再写空向量
+    const embedding =
+      payload.embedding && payload.embedding.length > 0 ? payload.embedding : await embedText(payload.text)
     const m = addMemory(a.id, {
       kind: payload.kind,
       text: payload.text,
-      embedding: payload.embedding ?? [],
+      embedding,
       importance: payload.importance,
       source: 'manual',
     })
@@ -65,8 +69,8 @@ export function registerMemoryIpc(): void {
     return extractMemoriesFromTurn(payload.user_text, payload.assistant_text, payload.turn_id)
   })
 
-  handleInvoke(memoryRagContext, (payload) => {
-    const ctx = buildRagContext(payload.query_text, payload.k ?? 5)
+  handleInvoke(memoryRagContext, async (payload) => {
+    const ctx = await buildRagContext(payload.query_text, payload.k ?? 5)
     if (!ctx) return { ok: false, reason: 'no matches' }
     // 简单计 newline 行数估算 matches
     const matches = ctx.split('\n').filter((l) => l.trim().startsWith('-')).length

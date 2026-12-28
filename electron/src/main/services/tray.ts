@@ -34,6 +34,7 @@ const FORWARD_ITEMS: TrayActionItem[] = [
   { id: 'sep1', label: '', separator: true },
   { id: 'library', label: '资源商店' },
   { id: 'creator-studio', label: '创作工坊' },
+  { id: 'motion-factory', label: '动作工坊' },
   { id: 'soul-editor', label: '编辑灵魂' },
   { id: 'health-dashboard', label: '模型健康' },
   { id: 'reload', label: '重载模型与灵魂' },

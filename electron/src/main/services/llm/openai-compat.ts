@@ -165,23 +165,24 @@ export class OpenAiCompatProvider implements LlmProviderImpl {
       body.tool_choice = 'auto'
     }
 
-    // v0.21 M7:上一轮 tool 结果回流
-    // OpenAI 协议要求严格序列:`assistant {tool_calls} → tool {result}`
-    // 因为 ChatMessage 当前类型没保留 tool_calls 字段,这里反推一个占位 assistant 消息
-    // 让大多数 OAI-compat 服务器(LM Studio / vLLM / Ollama)能接受。
-    // 局限:真 OpenAI API 严格校验 function.name + arguments,占位 'unknown'+'{}' 会拒;
-    // 但目标用户群是本地 LLM,实际不阻断。后续 v0.22 改 ChatMessage 类型保留 tool_calls
-    // 让 dialog 串完整序列。
+    // v0.21 M7 → v0.23：上一轮 tool 结果回流
+    // OpenAI 协议要求严格序列：assistant { tool_calls } → tool { result }
+    // dialog 在 tool_results 里带上真实的 name + arguments（JSON 字符串），这里原样回填，
+    // 严格校验 function.name / arguments 的端点（真 OpenAI API 等）也能通过；
+    // 旧调用方没带 name/arguments 时才兜底 'unknown' / '{}'（向后兼容）。
     if (extra?.tool_results && extra.tool_results.length > 0) {
       const messagesArr = body.messages as Array<Record<string, unknown>>
-      // 1. 插入对应的 assistant 消息(占位)
+      // 1. 插入对应的 assistant 消息（tool_calls 的 id 与下面 tool 消息 tool_call_id 一一对应）
       messagesArr.push({
         role: 'assistant',
         content: null,
         tool_calls: extra.tool_results.map((r) => ({
           id: r.tool_use_id,
           type: 'function',
-          function: { name: 'unknown', arguments: '{}' },
+          function: {
+            name: r.name && r.name.trim() ? r.name : 'unknown',
+            arguments: r.arguments && r.arguments.trim() ? r.arguments : '{}',
+          },
         })),
       })
       // 2. 然后 push 所有 tool result 消息

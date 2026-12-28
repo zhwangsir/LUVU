@@ -1,6 +1,24 @@
 # TEST_LOG.md — LUVU
 
-> 最后更新：2026-10-09
+> 最后更新：2026-12-28
+
+- 2026-12-28 **v0.23 开发中批（工作区改动，未 commit / 未 push / 未打 tag）**：
+  - 方向1 记忆与 RAG 真落地：
+    - `embeddings.ts`：`embedTextDetailed`（真 OpenAI-compat `/v1/embeddings`；未配/失败回退 32 维 hash + 30s 冷却）、`getRealEmbeddingDim`（按 endpoint+model 缓存维度）、`fallbackEmbedding` 移入（消除与 memory-extractor 的循环依赖）
+    - `memory-extractor.ts`：LLM 结构化记忆抽取（JSON 数组、最多 5 条、importance 钳制 0.3~0.95、文本去重；LLM 未配/失败/不可解析回退正则启发式）；`buildRagContext` 异步 + 真模式过滤 score ≤ 0.05 命中；`ensureMemoryEmbeddings` 自动重嵌入旧 32 维 hash / 空向量记忆（并发复用，全部匹配时零 embedding 请求）；`dailyReflection` LLM 第一人称总结（未配 LLM 用确定性统计摘要兜底，按本地自然日幂等）；`startDailyReflectionScheduler`（启动 60s 后检查 + 每 30 分钟）
+    - `attention/index.ts`：跨灵魂 event 写 embedding（v0.23 前为空数组）；`builtin.ts` creative 出图记忆改 `await embedText`；`ipc/memory.ts` memoryAdd 自动补 embedding + ragContext await；`ipc/llm.ts` RAG 注入 await + 3s 超时 + renderer 已注入时跳过（避免双 embedding 请求 / prompt 重复两段记忆）；`main/index.ts` 启停每日反思定时器；`dialog.ts` fetchRagContext 超时 800ms→2500ms
+    - UI：设置→大脑新增「记忆检索 (Embedding)」endpoint/model 配置；设置→灵魂新增「长期记忆」区块 +「生成今日反思」按钮；`api.ts` dailyReflection 返回类型补 reflection
+    - 测试：新增 `memory-extractor.test.ts`（21 例）、扩展 `embeddings.test.ts`（+3 例）、`attention/index.test.ts`（异步 mock embedding + 抛错降级 1 例）、`openai-compat-tools.test.ts`（+2 例）、`m8-closed-loop.smoke.test.ts` 异步化
+  - 快赢包：
+    - OpenAI-compat tool_calls 严格序列：`tool_results` 类型（channels/llm、api、llm/types）+ dialog `runTools` 回传真实 `name`/`arguments` + `openai-compat.ts` assistant.tool_calls 原样回填（缺省兜底 unknown/{}，向后兼容）
+    - 文档：旧 36 份文档（8c4d48a）提炼为 `docs/{README,ARCHITECTURE,SOUL_SCHEMA,ROADMAP,USER_GUIDE}.md`，旧文档保持删除；校正 README / DEVELOPMENT（sidecar 不自动拉起、数据目录 chars、dialog ComfyUI 已集成、remote/可见性、旧文档去向）；sidecar README / install.sh 校正；`scripts/self-diagnose.sh` 改为 Electron 版；Onboarding / Settings / RVC-VOICES 端口统一 5050；character-store 过时 TODO 注释更新
+    - `MotionFactoryPanel.vue` 接线：App.vue 状态 + onMenuSelect('motion-factory') + 设置「更多」按钮 + 托盘菜单项 + passthrough 关闭
+  - 验证（macOS arm64，Node 24.23.0 / pnpm 10.33.2；本机 `~/.npmrc` 代理 127.0.0.1:7892 失效，本次命令用 `NPM_CONFIG_USERCONFIG=/tmp/luvu-empty-npmrc` 直连，未改用户配置）：
+    - `pnpm typecheck` exit 0
+    - `pnpm test`：**51 passed / 5 skipped（56 文件）；715 passed / 7 skipped（722 用例）**（v0.22 基线 688 → +27）
+    - `SMOKE_TEST=1` `m8-closed-loop.smoke.test.ts`：3 passed（真 better-sqlite3 异步 notify + planner 读回）
+    - `pnpm build` exit 0；`pnpm -F luvu-electron e2e`：3 passed（launch 2 + multi-soul 1）
+  - 未做：git commit / push / tag / GitHub Release（需用户单独确认）；打包图标素材待用户提供。
 
 - 2026-08-27 项目管家文档治理：项目根目录收敛为 5 件套，旧文档归档。
 - 2026-10-09 **多灵魂同框「非 active 0 像素」修复（c537e1a 之后的补丁，待 commit）**：

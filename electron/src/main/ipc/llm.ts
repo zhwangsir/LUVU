@@ -29,12 +29,23 @@ export function registerLlmIpc(getWindow: () => BrowserWindow | null): void {
       const abort = new AbortController()
       aborts.set(payload.streamId, abort)
       // v0.17 D-3：从长期记忆做 RAG 检索，把相关记忆 prepend 到 messages
-      // fallback embedding + cosine similarity，不依赖外部 embedding 服务
+      // v0.23：真 embedding（或 hash 兜底）；renderer 已在 system prompt 注入过同一份 RAG 时跳过，
+      // 避免每轮对话打两次 embedding 请求 + prompt 里重复两段记忆。
       try {
         const { buildRagContext } = await import('../services/memory-extractor')
         const lastUser = [...payload.messages].reverse().find((m) => m.role === 'user')?.content ?? ''
-        if (lastUser) {
-          const rag = buildRagContext(lastUser, 5)
+        const rendererAlreadyInjected = payload.messages.some(
+          (m) => m.role === 'system' && m.content.includes('长期记忆，相关度排序'),
+        )
+        if (lastUser && !rendererAlreadyInjected) {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const rag = await Promise.race([
+            buildRagContext(lastUser, 5),
+            new Promise<string>((resolve) => {
+              timer = setTimeout(() => resolve(''), 3000)
+            }),
+          ])
+          if (timer) clearTimeout(timer)
           if (rag) {
             payload.messages = [{ role: 'system', content: rag }, ...payload.messages]
             console.log(`[llm] RAG injected: ${rag.split('\n').length - 1} memories`)

@@ -18,6 +18,8 @@ import {
 } from '../character-store'
 // v0.21 Round N:active 说话时,把这句话作为 event memory 写入其他 mounted character 的 memory.db
 import { addMemory } from '../memory-store'
+// v0.23：跨灵魂事件写入真 embedding（或 hash 兜底），让其它灵魂的 RAG 能召回「听到的话」
+import { embedTextDetailed } from '../embeddings'
 import { triggerScreenSnapshot } from '../perception'
 
 let getWindow: (() => BrowserWindow | null) | null = null
@@ -74,7 +76,7 @@ export function startAttention(
       // v0.21 Round N:M8 灵魂↔灵魂 — active 说话时把这句话喂给其他 mounted character
       // 的 memory.db。passive listening:不触发 other planner LLM 调用(避免 ping-pong +
       // LLM API 流量爆),只在 memory 层记录,下次 character 切到 other 时通过 RAG 自然浮现。
-      notifyOtherMountedCharacters(targetId, plan)
+      await notifyOtherMountedCharacters(targetId, plan)
     } catch (e) {
       console.warn('[attention] planner failed:', e)
     } finally {
@@ -124,18 +126,18 @@ export function recentPlans(limit = 10): BehaviorPlan[] {
  * 设计选择(架构师建议):
  *   - passive listening,不触发 other planner LLM(避免 ping-pong + 流量爆炸)
  *   - 写 kind='event' + importance=0.45(略低于普通 event,避免淹没 RAG top-k)
- *   - embedding 留空数组:Round N 不做 embedding(没现成 sidecar 调用面),
- *     RAG cosine 检索得 0,但 kind/text 列出可见。Round O+ 接 embedding sidecar 时填。
+ *   - embedding 走 embeddings.ts:embedTextDetailed（v0.23 起）：配了 embedding endpoint 就是真语义向量，
+ *     未配/失败回退 32 维 hash，让别的灵魂切换后能通过 RAG 召回「听到的话」
  *   - 单条文本截 200 字 + 加 source meta(让 character 知道这是"听到的"不是"她自己说的")
  *
  * 失败静默:source 找不到 / addMemory 抛 → 仅 console.warn,不阻塞主流程。
  *
  * Export 为可测函数(unit test 可单独验证多 mounted character 时的写入路径)。
  */
-export function notifyOtherMountedCharacters(
+export async function notifyOtherMountedCharacters(
   sourceCharId: string | undefined,
   plan: BehaviorPlan,
-): { written: number; skipped: string } | null {
+): Promise<{ written: number; skipped: string } | null> {
   if (!sourceCharId) return { written: 0, skipped: 'no_source' }
   const speak = plan.actions.find((a) => a.type === 'speak')
   if (!speak || speak.type !== 'speak' || !speak.text) {
@@ -151,6 +153,15 @@ export function notifyOtherMountedCharacters(
     // 截 200 字防止单条 memory 过大(history retention 期内累积 N 个 character 都讲很多
     // 可能撑爆 db),又保留语义。
     const textSnippet = speak.text.slice(0, 200)
+    const memoryText = `${sourceName} 对 master 说: ${textSnippet}`
+    // v0.23：一次嵌入所有目标灵魂共用同一条 event 文本（省一次请求）；失败只降级为空向量不阻塞写入
+    let embedding: number[] = []
+    try {
+      const r = await embedTextDetailed(memoryText)
+      embedding = r.vector
+    } catch (e) {
+      console.warn('[attention] cross-character embedding failed, fallback to empty:', e)
+    }
     let written = 0
     // reviewer N-MEDIUM-5:收集失败 id,return value 给可观测性
     const failedIds: string[] = []
@@ -159,11 +170,8 @@ export function notifyOtherMountedCharacters(
       try {
         addMemory(otherId, {
           kind: 'event',
-          text: `${sourceName} 对 master 说: ${textSnippet}`,
-          // TODO Round O+:embedding sidecar 接通后填(当前 RAG 检索 cosine=0
-          // 不会浮现,但 listMemories(kind: 'event') 可见,符合 passive listening
-          // 的设计意图)
-          embedding: [],
+          text: memoryText,
+          embedding,
           importance: 0.45,
           source: `cross_character:${sourceCharId}`,
         })

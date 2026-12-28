@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# LUVU 自检脚本：当用户保持 `pnpm tauri:dev` 启动时，让 AI 远程截屏 + 抓日志。
-#
+# LUVU 自检脚本（Electron 版，v0.23 校正：移除 Tauri / 1420 / Rust 遗留文案）
 # 用法：bash scripts/self-diagnose.sh
-# 输出：/tmp/luvu-diag/  含 screen.png + 各种状态文件
+# 输出：/tmp/luvu-diag/ 含 screen.png + 日志/状态摘要
 
 set -e
 
@@ -15,39 +14,53 @@ ls -la "$DIAG/screen.png" 2>&1 || true
 
 echo ""
 echo "=== [2] 进程状态 ==="
-ps aux | grep -i "luvu\|target/debug" | grep -v grep | head -10 || echo "(no process)"
+ps aux | grep -i "luvu" | grep -v grep | head -10 || echo "(no process)"
 
 echo ""
-echo "=== [3] vite 端口 ==="
-lsof -ti:1420 || echo "(port closed)"
+echo "=== [3] 开发端口（electron-vite renderer 5173 / TTS sidecar 5050）==="
+lsof -ti:5173 >/dev/null 2>&1 && echo "5173 (electron-vite renderer): open" || echo "5173: closed"
+lsof -ti:5050 >/dev/null 2>&1 && echo "5050 (TTS sidecar): open" || echo "5050: closed"
 
 echo ""
-echo "=== [4] sidecar 端口 ==="
-lsof -ti:5050 || echo "(port closed)"
-
-echo ""
-echo "=== [5] HTTP endpoints ==="
-for p in "/" "/src/main.ts" "/live2dcubismcore.min.js" "/live2d/HuTao-Live2D/Hu%20Tao.model3.json"; do
-  code=$(/usr/bin/curl -s -o /dev/null -w "%{http_code}" "http://localhost:1420${p}" 2>/dev/null)
-  printf "  %s  %s\n" "$code" "$p"
+echo "=== [4] LLM / ComfyUI / sidecar 探活 ==="
+for ep in "http://127.0.0.1:1234/v1/models" "http://127.0.0.1:11434/v1/models" "http://127.0.0.1:8188/system_stats" "http://127.0.0.1:5050/healthz"; do
+  code=$(/usr/bin/curl -s -o /dev/null -m 2 -w "%{http_code}" "$ep" 2>/dev/null || echo "000")
+  echo "  $code  $ep"
 done
 
 echo ""
-echo "=== [6] sqlite memory.db ==="
-DB="$HOME/Library/Application Support/LUVU/memory.db"
-if [ -f "$DB" ]; then
-  echo "  size: $(stat -f%z "$DB" 2>/dev/null) bytes"
-  /usr/bin/sqlite3 "$DB" "SELECT count(*) || ' messages, ' || (SELECT count(*) FROM memories) || ' memories' FROM messages;" 2>/dev/null
+echo "=== [5] 数据目录 ~/.luvu ==="
+if [ -d "$HOME/.luvu" ]; then
+  du -sh "$HOME/.luvu" 2>/dev/null || true
+  ls -la "$HOME/.luvu" 2>&1 | head -20 || true
+  echo "--- chars ---"
+  ls -la "$HOME/.luvu/chars" 2>&1 | head -20 || true
+else
+  echo "  (~/.luvu 不存在 — 可能还在用 Electron 默认 userData 目录)"
+  echo "  $HOME/Library/Application Support/LUVU"
 fi
 
 echo ""
-echo "=== [7] config.json ==="
-cat "$HOME/Library/Application Support/LUVU/config.json" 2>/dev/null | head -40
+echo "=== [6] 最近主进程日志（~/.luvu/logs/main.log）==="
+if [ -f "$HOME/.luvu/logs/main.log" ]; then
+  tail -40 "$HOME/.luvu/logs/main.log"
+else
+  echo "  (no ~/.luvu/logs/main.log)"
+fi
 
 echo ""
-echo "=== [8] 最近 Rust panic / crash logs ==="
-grep -E "panicked|terminated|FATAL|ERROR" "$HOME/Library/Logs/DiagnosticReports"/*LUVU* 2>/dev/null | head -5 || echo "(no crash logs)"
+echo "=== [7] config.json 摘要（隐藏密钥） ==="
+if [ -f "$HOME/.luvu/config.json" ]; then
+  python3 - "$HOME/.luvu/config.json" <<'PY' 2>/dev/null || sed -E 's/("llm_api_key"[[:space:]]*:[[:space:]]*")[^"]*"/\1<redacted>"/' "$HOME/.luvu/config.json" | head -40
+import json, sys
+cfg = json.load(open(sys.argv[1], encoding="utf-8"))
+if cfg.get("llm_api_key"):
+    cfg["llm_api_key"] = "<redacted>"
+print(json.dumps(cfg, ensure_ascii=False, indent=2)[:2000])
+PY
+else
+  echo "  (no ~/.luvu/config.json)"
+fi
 
 echo ""
-echo "诊断结果已写到 $DIAG/"
-ls -la "$DIAG/"
+echo "诊断结果已写到 $DIAG/，日志在 ~/.luvu/logs/main.log"

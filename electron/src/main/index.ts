@@ -56,6 +56,10 @@ import { registerEvalIpc } from './ipc/eval'
 import { registerCharacterPackIpc } from './ipc/character-pack'
 import { registerSoulChangeLogIpc } from './ipc/soul-change-log'
 import { registerSoulLearnerIpc } from './ipc/soul-learner'
+import {
+  startDailyReflectionScheduler,
+  stopDailyReflectionScheduler,
+} from './services/memory-extractor'
 import { startEmotionalTicker, stopEmotionalTicker } from './services/emotional-state/ticker'
 import { startPerception, stopPerception } from './services/perception'
 import { startAttention, stopAttention } from './services/attention'
@@ -158,6 +162,9 @@ app.whenReady().then(() => {
   registerSoulChangeLogIpc()
   registerSoulLearnerIpc()
 
+  // v0.23：每日反思定时器（启动 60s 后检查一次 + 每 30 分钟检查；按本地自然日幂等，跨天生成新反思）
+  startDailyReflectionScheduler()
+
   // v0.8: 启动主体性感知系统（Mouse/Idle/Window/Time sensors）
   // v0.8.2: 从 RuntimeConfig 透传 vision 三件套（持久化在 config.json）
   const cfg = loadConfig()
@@ -236,4 +243,5 @@ app.on('before-quit', () => {
   unregisterHaltShortcut()
   shutdownMcp()
   stopEmotionalTicker()
+  stopDailyReflectionScheduler()
 })

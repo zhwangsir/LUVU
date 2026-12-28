@@ -1,6 +1,6 @@
 {
   "project": "LUVU",
-  "updated_at": "2026-10-09T08:30:00+08:00",
+  "updated_at": "2026-12-28T16:15:00+08:00",
   "version": "0.22.0",
   "docs": {
     "canonical": [
@@ -11,7 +11,14 @@
       "TEST_LOG.md"
     ],
     "cluster_source": "ALLProject/ToIV/AGENTS.md",
-    "legacy_archive": "ALLProject/.archive/docs-legacy-20260827"
+    "legacy_archive": "ALLProject/.archive/docs-legacy-20260827",
+    "reference": [
+      "docs/README.md",
+      "docs/ARCHITECTURE.md",
+      "docs/SOUL_SCHEMA.md",
+      "docs/ROADMAP.md",
+      "docs/USER_GUIDE.md"
+    ]
   },
   "health": {
     "docs_normalized": {
@@ -24,6 +31,15 @@
       "scope": "同框 GUI(Q2 多实例 + Q3 视觉强调 + A1 active 热切换)+ i2v 真机端到端跑通 + t2v DynamicCombo 格式修复(执行需 ComfyUI 登录)",
       "deferred": "非 active hit-test 路由(first-hit-wins);本地推理 t2v workflow",
       "release": "v0.22.0 = 第一个 GitHub Release,待打 tag"
+    },
+    "v023_memory_rag": {
+      "status": "done",
+      "verified_at": "2026-12-28T16:15:00+08:00",
+      "scope": "记忆与 RAG 真落地：embedTextDetailed 真 OpenAI-compat embedding（失败/未配 32 维 hash + 30s 冷却）+ 维度缓存；旧 32 维 hash / 空向量记忆自动重嵌入；LLM 结构化记忆抽取 + 启发式回退；跨灵魂事件真 embedding；dailyReflection LLM 总结 + 确定性兜底 + 主进程定时器（启动 60s + 每 30 分钟）+ 设置入口；设置面板 Embedding 配置",
+      "quickwin": "OpenAI-compat tool_calls 真实 name/arguments 回流；旧 36 份文档提炼为 docs/ 四份现行文档（旧文档保持删除）；README/DEVELOPMENT/sidecar/self-diagnose 校正；MotionFactoryPanel 接线（设置更多/托盘/onMenuSelect）；UI 与 RVC 文档 sidecar 端口统一 5050",
+      "verification": "typecheck exit 0；vitest 51 passed/5 skipped 文件、715 passed/7 skipped 用例；m8 smoke 3 passed；build exit 0；e2e 3 passed",
+      "pending": "未 commit / 未 push / 未打 tag（需用户单独确认）；打包图标素材待用户提供"
     }
-  }
+  },
+  "dev_version": "0.23-dev"
 }

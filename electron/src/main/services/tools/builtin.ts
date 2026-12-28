@@ -22,7 +22,8 @@ import { ensureDir, getPaths } from '../paths'
 import { getSharedComfyClient } from '../comfyui/client'
 import { buildStickerWorkflow, type StickerParams } from '../comfyui/workflows'
 import { addMemoryForActive } from '../memory-store'
-import { fallbackEmbedding } from '../memory-extractor'
+// v0.23：记忆写入统一走 embeddings.ts（真 endpoint 优先，未配/失败 hash 兜底）
+import { embedText } from '../embeddings'
 // v0.21 真控：Office 生成 + 鼠键自动化原语 / vision / agent loop 统一暴露成 LLM 工具
 import * as auto from '../automation'
 import { findAndClick } from '../automation/vision-grounding'
@@ -152,20 +153,15 @@ function registerCreativeTools(getWindow: () => BrowserWindow | null): void {
       // v0.21 Round D:M7 闭环 — 写 per-character memory.db,让 LLM 在下次
       // 对话能回忆"我画过什么"("那张星空我重新画一遍" / "上次画的贴纸主人喜欢吗")。
       //
-      // v0.21 Round D 收尾:embedding 用 fallbackEmbedding(32 维 hash),跟其他
-      // memory 写入路径一致 — 这样 cosine similarity 计算长度匹配,RAG 能召回。
-      // hash 不是真语义,但起码"上次画过 happy"会被同 emotion 的 query 匹到。
-      // v0.22 接 embedding endpoint 时只换 fallbackEmbedding 实现,signature 不变。
-      //
-      // importance 0.6 中高:创作行为相对稀疏(30 分钟最多 1-2 次),每次值得记。
-      // (TODO v0.22:抽 MEMORY_IMPORTANCE_CREATIVE 常量;reviewer LOW-1)
-      // (TODO v0.22:同 emotion 重复画去重;reviewer LOW-2)
+      // v0.23：embedding 走 embedText（配了 embedding endpoint 就是真语义向量，未配/失败 hash 兜底），
+      // 和其他记忆写入路径一致，下次 RAG 能按语义召回「上次画过什么」。
+      // importance 0.6 中高：创作行为相对稀疏（30 分钟最多 1-2 次），每次值得记。
       try {
         const memText = `我画了一张「${emotion}」${extraDesc}贴纸送给主人,已浮在桌面上`
         const memResult = addMemoryForActive({
           kind: 'event',
           text: memText,
-          embedding: fallbackEmbedding(memText),
+          embedding: await embedText(memText),
           importance: 0.6,
           source: 'creative_generate_sticker',
         })

@@ -319,9 +319,8 @@ export function getActiveCharacter(): Character | null {
  * 存储跟 active-character.json 同一文件(向后兼容:旧文件没 mounted_ids
  * 字段时,返回 [active_id])。
  *
- * IPC TODO(M8):暴露 `characters:list-mounted` / `characters:set-mounted` channel
- *   (在 `shared/channels/characters.ts`),目前仅 main process 内部可用。
- *   待 GUI 真做 multi-character 时一起加,避免 IPC schema 设计错。
+ * 注（v0.23 校正）：`characters:list-mounted` 与 `characters:set-mounted` IPC 已实现
+ *   （shared/channels/characters.ts + ipc/characters.ts + preload），设置/角色 picker 已使用。
  */
 interface ActiveCharacterFile {
   id?: string

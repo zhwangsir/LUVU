@@ -119,5 +119,5 @@ except Exception as e:
 
 echo "[OK] CosyVoice 全部就绪。模型：$MODELS_DIR/cosyvoice2-0.5b"
 echo "[OK] 启动 sidecar：cd $SIDECAR_DIR && source .venv/bin/activate && uvicorn main:app --port 5050"
-echo "[OK] 或者 LUVU 主程序会自动拉起 sidecar"
+echo "[OK] 然后在 LUVU 设置→声音 填 tts_sidecar_url=http://127.0.0.1:5050（主程序不会自动拉起 sidecar）"
 echo "[OK] 全部完成"

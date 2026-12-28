@@ -554,6 +554,34 @@ const packIncludeMemory = ref(false) // memory.db 隐私敏感默认关
 // P5: soul auto-learner 手动触发
 const learnerStatus = ref('')
 const learnerSyncing = ref(false)
+const reflectLoading = ref(false)
+const reflectStatus = ref('')
+
+async function runDailyReflection(): Promise<void> {
+  reflectLoading.value = true
+  reflectStatus.value = ''
+  try {
+    const r = await window.api.memory.dailyReflection()
+    if (r.ok && r.reflection) {
+      reflectStatus.value =
+        r.reason === 'already_today'
+          ? `今天已经写过反思了：${r.reflection.text}`
+          : `已生成今日反思：${r.reflection.text}`
+    } else {
+      const reasonMap: Record<string, string> = {
+        nothing_today: '今天还没有对话或新记忆，没什么可总结的',
+        'no active character': '当前没有激活的角色',
+        'save failed': '写入 memory.db 失败',
+      }
+      reflectStatus.value = reasonMap[r.reason ?? ''] ?? `未生成：${r.reason ?? '未知原因'}`
+    }
+  } catch (e) {
+    reflectStatus.value = `生成失败：${String(e).slice(0, 100)}`
+  } finally {
+    reflectLoading.value = false
+  }
+}
+
 async function syncLearner(): Promise<void> {
   if (learnerSyncing.value) return
   learnerSyncing.value = true
@@ -963,6 +991,33 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
         </div>
       </section>
 
+      <section style="margin-top: 18px">
+        <h3>记忆检索 (Embedding) <span class="beta-tag">可选</span></h3>
+        <label>
+          <span>Endpoint</span>
+          <input
+            v-model="form.embedding_endpoint"
+            type="text"
+            placeholder="如 http://127.0.0.1:1234/v1（留空 = 本地 hash 兜底）"
+            @input="markDirty"
+            @blur="form.embedding_endpoint = normalizeSimpleUrl(form.embedding_endpoint); markDirty()"
+          />
+        </label>
+        <label>
+          <span>Model</span>
+          <input
+            v-model="form.embedding_model"
+            type="text"
+            placeholder="如 text-embedding-nomic-embed-text-v1.5"
+            @input="markDirty"
+          />
+        </label>
+        <p class="hint">
+          用于长期记忆 RAG 与工具按需检索（OpenAI 兼容 /v1/embeddings，如 LM Studio / Ollama / vLLM / 在线 API）。
+          留空则退回本地 32 维 hash（不联网，但只是很弱的字符匹配）。填入后旧记忆会在下次检索时自动重嵌入。
+        </p>
+      </section>
+
       </div>
 
       <div v-show="activeTab === 'avatar'">
@@ -1038,7 +1093,7 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
         </label>
         <label>
           <span>Sidecar URL</span>
-          <input v-model="form.tts_sidecar_url" type="text" placeholder="http://localhost:8765" @input="markDirty" @blur="form.tts_sidecar_url = normalizeSimpleUrl(form.tts_sidecar_url as string); markDirty()" />
+          <input v-model="form.tts_sidecar_url" type="text" placeholder="http://127.0.0.1:5050" @input="markDirty" @blur="form.tts_sidecar_url = normalizeSimpleUrl(form.tts_sidecar_url as string); markDirty()" />
         </label>
         <div class="row">
           <button class="ghost" @click="probeTts">探测</button>
@@ -1119,6 +1174,20 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
           <button class="ghost" @click="reloadSoul">重载灵魂</button>
           <button class="ghost" @click="openDataDir">打开数据目录</button>
         </div>
+      </section>
+
+      <section style="margin-top: 18px">
+        <h3>长期记忆 <span class="beta-tag">M3/M8</span></h3>
+        <p class="hint">
+          对话后自动抽取关于主人的 fact / preference / event 写入 memory.db；每天自动写一条反思日记。
+          在「大脑」页签配置 Embedding endpoint/model 后启用真语义检索（旧记忆会自动重嵌入），留空则用本地 hash 兜底。
+        </p>
+        <div class="row">
+          <button class="ghost" @click="runDailyReflection" :disabled="reflectLoading">
+            {{ reflectLoading ? '生成中…' : '📝 生成今日反思' }}
+          </button>
+        </div>
+        <p v-if="reflectStatus" class="hint" style="margin-top: 6px">{{ reflectStatus }}</p>
       </section>
 
       <!-- P3 UI: 角色一致性测试 — 50 题 5-25 分钟 -->
@@ -1258,6 +1327,7 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
         <div class="row">
           <button class="ghost" @click="emit('action', 'library')">🎁 资源商店</button>
           <button class="ghost" @click="emit('action', 'creator-studio')">🎨 创作工坊</button>
+          <button class="ghost" @click="emit('action', 'motion-factory')">🎬 动作工坊</button>
           <button class="ghost" @click="emit('action', 'health-dashboard')">🔬 模型健康仪表盘</button>
           <button class="ghost" @click="emit('action', 'soul-editor')">✏️ 编辑灵魂</button>
         </div>

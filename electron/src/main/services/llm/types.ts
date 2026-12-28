@@ -20,8 +20,18 @@ export type ChatStreamCallback = (evt: ChatStreamEvent) => void
 export interface ChatExtraOptions {
   /** 工具定义（Anthropic 用 tool_use；OpenAI 用 functions） */
   tools?: ToolDefinition[]
-  /** 上一轮的工具结果，将作为 user 消息附加 */
-  tool_results?: Array<{ tool_use_id: string; content: string; is_error?: boolean }>
+  /**
+   * 上一轮的工具结果。Anthropic 作为 user content blocks 附加；
+   * OpenAI-compat 作为 assistant(tool_calls) → tool 消息序列回流 —— 需要 name + arguments
+   * 才能构造严格 OpenAI 校验能通过的 assistant.tool_calls（缺省时兜底 unknown / {}）。
+   */
+  tool_results?: Array<{
+    tool_use_id: string
+    content: string
+    is_error?: boolean
+    name?: string
+    arguments?: string
+  }>
 }
 
 export interface LlmProviderImpl {

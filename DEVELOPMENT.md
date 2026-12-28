@@ -1,7 +1,7 @@
 # DEVELOPMENT.md — LUVU
 
-> 合并自旧 PROJECT_INIT / docs / 根目录散文档。原文在 `ALLProject/.archive/docs-legacy-20260827/`。
-> 最后更新：2026-10-09（M8 收口：同框 GUI + t2v/i2v 真机验证）
+> 合并自旧 PROJECT_INIT / docs / 根目录散文档。旧 36 份归档文档已在 89137e8 移出仓库，现行摘要见 `docs/`（ARCHITECTURE / SOUL_SCHEMA / ROADMAP / USER_GUIDE）。
+> 最后更新：2026-12-28（v0.23 开发中：记忆与 RAG 真落地 + tool_calls 严格序列 + 文档重建）
 
 # 原 PROJECT_INIT
 
@@ -18,9 +18,9 @@
 | 创建日期 | 2026-05（与 DRT-BOT 同源分叉，独立演进） |
 | 负责人 | zhwangsir |
 | 项目路径 | /Users/wangzhenyu/Desktop/ALLProject/LUVU |
-| 远程仓库 | （workspace 私有，见 `scripts/push-to-github.sh`） |
-| 仓库可见性 | 私有（private） |
-| 线上地址 | v0.22.0 收口后打第一个 GitHub Release（M0-M8 已落地） |
+| 远程仓库 | https://github.com/zhwangsir/LUVU （origin，main） |
+| 仓库可见性 | 公开（public） |
+| 线上地址 | 尚无 Release（v0.22.0 计划为第一个 GitHub Release，待打 tag） |
 
 ## 二、项目概述与核心功能
 
@@ -46,7 +46,8 @@ LUVU 相对 DRT-BOT 的差异化扩展：
 - 三层人格系统：layer1 病娇占有欲黏人 / layer2 俏皮活泼 / layer3 反差变量（flip_probability: 0.15，模式：突然冷漠 / 占有欲爆发 / 撒娇求抱抱）
 - 4 个 yaml 档案：identity / personality / learned_traits / core_memories
 - 多 LLM provider 路由：Anthropic / OpenAI-compat / Ollama / LM Studio + auto-detect + health-check + chinese-models
-- 长期记忆 M2 闭环：per-character memory.db（better-sqlite3 WAL）+ embedding RAG
+- 长期记忆 M2 闭环（v0.23 真落地）：per-character memory.db（better-sqlite3 WAL）+ OpenAI-compat 真 embedding RAG（未配/失败回退 32 维 hash + 30s 冷却）+ 旧记忆自动重嵌入迁移；LLM 结构化记忆抽取（失败回退正则启发式）；跨灵魂事件写 embedding
+- 每日反思：LLM 写第一人称日记式 reflection（未配 LLM 用确定性统计摘要），主进程定时器（启动 60s 后 + 每 30 分钟，按自然日幂等）+ 设置→灵魂→长期记忆 手动入口
 - MCP 外部工具：手写 stdio JSON-RPC client
 - MotionFactory：LLM 生成 motion + parameter-introspector + scorer + validator + writer
 - CharacterEval：questions / runner / scorer 评估闭环
@@ -88,7 +89,7 @@ LUVU 独有服务模块：
 - **emotional-state/cross-character**：跨灵魂情感联动
 
 TTS sidecar 架构：
-- `sidecar/qwen-tts-server/`：Python FastAPI 服务，主程序自动拉起
+- `sidecar/qwen-tts-server/`：Python FastAPI 服务，需手动启动（v0.23 校正：主进程暂未实现自动拉起），在 设置→声音 填 `tts_sidecar_url`
 - `backends/cosyvoice.py`：CosyVoice2-0.5B 本地推理（约 1.1 GB 模型）
 - `backends/rvc.py`：RVC 47 voice 音色转换
 - `backends/f5tts.py`：F5 TTS 备选后端
@@ -198,10 +199,7 @@ LUVU/
 │   ├── personality.yaml            # layer1 病娇占有欲 / layer2 俏皮 / layer3 反差 0.15
 │   ├── learned_traits.yaml         # 运行时累积
 │   └── core_memories.yaml
-├── docs/                           # 文档（PRD / ARCHITECTURE / STATUS / ROADMAP /
-│   │                                #   RELEASE_v0.13~v0.21 / SOUL_SCHEMA 等）
-│   ├── live2d/                     # Live2D SDK/编辑器/教程索引
-│   └── rfcs/                       # 技术决策记录
+├── docs/                           # 现行参考（v0.23 由旧 36 份文档提炼）：ARCHITECTURE / SOUL_SCHEMA / ROADMAP / USER_GUIDE
 ├── scripts/                        # live2d-fetch-samples / self-diagnose / push-to-github
 ├── public/live2dcubismcore.min.js
 ├── default.yaml                    # 默认档案
@@ -269,13 +267,13 @@ bash sidecar/install.sh --reset    # 删除 venv 重装
 ### 5.3 环境变量配置
 LUVU 主体通过 renderer SettingsPanel UI 配置 LLM endpoint / ComfyUI / TTS / RVC 等，**无 `.env.example`**。配置项落盘到 `~/.luvu/` 用户目录：
 - `~/.luvu/config.json`：全局配置（LLM endpoint、ComfyUI、TTS、RVC 等）
-- `~/.luvu/characters/<id>/memory.db`：per-character SQLite 记忆
-- `~/.luvu/characters/<id>/`：character pack 数据
+- `~/.luvu/chars/<id>/memory.db`：per-character SQLite 记忆
+- `~/.luvu/chars/<id>/`：角色目录（character.json / soul / memory.db / history.sqlite / preferences.json）
 - `~/.luvu/models-tts/cosyvoice2-0.5b/`：CosyVoice 模型
 - `~/.luvu/cosyvoice-repo/`：CosyVoice 仓库
 - `~/.luvu/install.log`：sidecar 安装日志
 
-TTS sidecar 端口默认 5050，主程序自动拉起，也可手动：
+TTS sidecar 端口默认 5050，需手动启动（主进程暂未实现自动拉起；在 设置→声音 填 `tts_sidecar_url`）：
 ```bash
 cd sidecar/qwen-tts-server && source .venv/bin/activate
 uvicorn main:app --port 5050
@@ -300,7 +298,7 @@ pnpm test:coverage   # 覆盖率
 pnpm e2e
 pnpm e2e:ui          # 带 UI 面板
 
-# TTS sidecar（手动启动，或主程序自动拉起）
+# TTS sidecar（手动启动；主进程暂未实现自动拉起）
 cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --port 5050
 ```
 
@@ -358,10 +356,11 @@ LUVU 主体为 Electron 桌面应用，**对外接口以 IPC channel 形式存�
 | **tts** | `tts:*` | TTS 调用 / prosody / RVC voice | ✅ |
 | window-control | `window-control:*` | 窗口控制 | |
 
-**TTS sidecar HTTP API**（`sidecar/qwen-tts-server/`，端口 5050，主程序自动拉起）：
-- POST `/tts` 文本转语音（支持 cosyvoice / f5tts / edge-tts 后端）
-- POST `/rvc` RVC 音色转换
-- 后端切换通过请求参数控制
+**TTS sidecar HTTP API**（`sidecar/qwen-tts-server/`，端口 5050，需手动启动）：
+- GET `/healthz` 探活；GET `/v1/voices` 音色列表；GET `/v1/rvc/voices` RVC 音色列表
+- POST `/v1/audio/speech` 文本转语音（`{text, voice, emotion, backend?, rvc_voice?, ...}`；支持 edge_tts / openai_compat / cosyvoice / f5tts 后端 + RVC 变声）
+- POST `/v1/audio/clone` 上传样本注册音色；POST `/v1/audio/register-batch` 批量注册；POST `/v1/audio/transcribe` 本地转写
+- 后端切换通过请求参数 / `LUVU_TTS_BACKEND` 环境变量控制
 
 **ComfyUI**（`electron/src/main/services/comfyui/client.ts`，作为库调用，非独立 HTTP 服务）：
 - 对接 ComfyUI HTTP API（用户自部署的 ComfyUI 实例）
@@ -372,10 +371,11 @@ LUVU 主体为 Electron 桌面应用，**对外接口以 IPC channel 形式存�
 > 2026-10-09 M8 收口批更新：同框 GUI 与视频 workflow 按真机验证实情重写，测试口径见 TEST_LOG.md。
 
 - **v0.22.0 = 第一个 GitHub Release**（此前从未 release）
+- **v0.23 开发中（未发版 / 未打 tag）**：记忆与 RAG 真落地（真 embedding + 旧记忆重嵌入 + LLM 抽取 + 每日反思定时器/入口 + 跨灵魂真 embedding）；OpenAI-compat tool_calls 严格序列；`docs/` 新四份文档 + 文档校正；`MotionFactoryPanel` 接线（设置→更多 / 托盘 / onMenuSelect）；设置面板新增 Embedding 配置
 - **多灵魂同框已收口（0.22）**：Q2 多实例同框（N=1 逐字等价）+ Q3 active 视觉强调（computeVisualState：非 active 缩小/变暗/降饱和）+ A1 active 热切换正确性（Stage watch 清 activeRenderer，instance 换模型后 re-emit ready 重连 WindowInteraction）。**剩余 deferred**：非 active 的 hit-test 路由（first-hit-wins）——点击非 active 灵魂交互，v0.22 不做（已有 picker 切换入口）
 - **t2v（文生视频）**：Wan2TextToVideoApi 的 COMFY_DYNAMICCOMBO_V3 格式已修（v1 payload 用「combo 选中 key + `model.*` 点号嵌套子键」；seed 钳制 INT32）——单测锁定。真机 2026-10-09 实证：格式通过校验并执行，**但 API 节点要求 ComfyUI 实例登录 Comfy 账号**（ workstation :8188 未登录，报 Unauthorized）。用户自配 endpoint 登录后即可用；本地推理 t2v 工作流留后续
 - **i2v（图生视频）真机端到端跑通（2026-10-09，workstation :8188 / RTX PRO 6000 Blackwell）**：CheckpointLoaderSimple(wan2.2-i2v-rapid-aio) + WanImageToVideo + KSampler(euler_ancestral) + SaveAnimatedWEBP 出片。⚠️ **采样器默认已锁 euler_ancestral**：uni_pc 走 cusolver 在 Blackwell(sm_120)+新 torch 栈必崩（CUSOLVER_STATUS_INTERNAL_ERROR，显存充足仍崩，三次复现），勿改回
-- **dialog 路径 LLM「我画给你看」未集成**：缺 dialog tool_use → ComfyUI tool 路径（M7 最后 20%）
+- **dialog 路径 LLM「我画给你看」已集成（v0.21 起；v0.23 校正旧文案）**：`tools/builtin.ts` 注册 `creative_generate_sticker`，dialog tool loop 对 anthropic / openai_compat 均开启；v0.23 起 OpenAI-compat 回流 tool_results 带真实 name/arguments，严格校验端点也能通过
 - **灵魂自己改自己未做**：M9 自主进化未实现
 - **7×24 后台运行未做**：M10 daemon mode 未实现
 - **Cubism 5 不支持** / **VRM 3D 不支持** / **Voice 打断 / full-duplex 无**
@@ -400,47 +400,6 @@ LUVU 主体为 Electron 桌面应用，**对外接口以 IPC channel 形式存�
 - **项目隔离原则**：四个项目（DRT-BOT / LUVU / QieZiOS / QieYu）必须保持独立，禁止交叉引用代码或共享依赖
 
 
-## 已归档文档索引
+## 旧文档去向
 
-- `CHANGELOG.md` — Changelog
-- `CLAUDE.md` — CLAUDE.md
-- `CONTRIBUTING.md` — Contributing to LUVU
-- `Gitee上传方法.md` — Gitee 上传方法（全项目统一）
-- `INSTALL.md` — LUVU 安装指南
-- `PROJECT_INIT.md` — LUVU · 项目初始化文档
-- `设备说明.md` — 集群设备说明（单一真相源）
-
-## 原 docs/ 目录
-
-## 已归档文档索引
-
-- `RELEASE_v0.14.md` — LUVU v0.14 — 通用桌面 AI 容器
-- `RELEASE_v0.20.md` — v0.20 — 灵魂自演化 + 多 mood 并存 + Subagent 守护质量
-- `USER_GUIDE.md` — LUVU 用户指南
-- `PRD.md` — LUVU 产品需求文档 (PRD)
-- `ARCHITECTURE.md` — LUVU 架构
-- `RELEASE_v0.15.md` — LUVU v0.15 — 个性化深化
-- `RELEASE_v0.21.md` — v0.21 — 硅基生命容器重定向 + M7 创造统一 100% + 0 → 1 用户路径
-- `STATUS.md` — docs/ 文档现状索引
-- `M0_INVENTORY.md` — M0 现有代码盘点
-- `ARCHITECTURE_MOTION_SYSTEM.md` — LUVU 动作系统长期工业化架构
-- `SOUL_SCHEMA.md` — Soul Schema — LUVU 三层人格灵魂配置
-- `SILICON_LIFE_VISION.md` — 硅基生命愿景 (Silicon Life Vision)
-- `RELEASE_v0.18.md` — v0.18 — Phase 1: 超越 airi 的护城河 + 工程纪律
-- `ROADMAP.md` — LUVU 路线图 (Roadmap)
-- `RELEASE_v0.19.md` — v0.19 — 多角色生态闭环 + 工程纪律深化
-- `AIRI_STUDY.md` — airi 深度研究 + LUVU 移植方案
-- `RELEASE_v0.16.md` — LUVU v0.16 — Live2D 模型完整度工坊
-- `SIDECAR_SETUP.md` — TTS Sidecar 安装与配置
-- `RELEASE_v0.17.md` — Release v0.17 — In-Progress Notes
-- `DECISIONS.md` — 架构决策记录（ADR）
-- `M0_COMPLETION.md` — M0 完成报告
-- `RELEASE_v0.13.md` — LUVU v0.13 — Audit Hardening + UI Polish
-- `SDK_TUTORIALS_INDEX.md` — Cubism SDK 教程索引（中文版）
-- `EDITOR_MANUAL_INDEX.md` — Cubism Editor Manual 索引（中文版）
-- `SDK_MANUAL_INDEX.md` — Cubism SDK Manual 索引（中文版）
-- `COLLAB_GUIDE.md` — Master ↔ LUVU Live2D 协作手册
-- `EDITOR_TUTORIALS_INDEX.md` — Cubism Editor Tutorials 索引（中文版）
-- `SAMPLES_INVENTORY.md` — Live2D 官方示例模型清单
-- `0001-ts-strict-tier-3.md` — RFC 0001 — TypeScript Tier 3 严格化
-- `0002-live2d-stage-multi-instance.md` — RFC 0002 — Live2DStage 多实例渲染(灵魂同框)
+旧 36 份归档文档（CHANGELOG / CLAUDE / CONTRIBUTING / INSTALL / PROJECT_INIT / docs/PRD / ROADMAP / ARCHITECTURE / SILICON_LIFE_VISION / DECISIONS / SOUL_SCHEMA / USER_GUIDE / SIDECAR_SETUP / RELEASE_v0.13~v0.21 / STATUS / RFC 0001-0002 / docs/live2d 索引等）已在提交 89137e8 移出仓库；按用户要求「先总结写出新文档再删除旧文档」，有效内容已提炼为 `docs/` 下四份现行文档：`docs/ARCHITECTURE.md`、`docs/SOUL_SCHEMA.md`、`docs/ROADMAP.md`、`docs/USER_GUIDE.md`。历史原文可用 `git show 8c4d48a:<path>` 查阅。

@@ -25,6 +25,9 @@ vi.mock('../character-store', () => ({
 vi.mock('../memory-store', () => ({
   addMemory: vi.fn(),
 }))
+vi.mock('../embeddings', () => ({
+  embedTextDetailed: vi.fn(async () => ({ vector: [0.25, 0.75], real: true })),
+}))
 vi.mock('../perception', () => ({
   triggerScreenSnapshot: vi.fn(),
 }))
@@ -46,10 +49,12 @@ vi.mock('../planner', () => ({
 import { notifyOtherMountedCharacters } from './index'
 import { getCharacter, getMountedCharacterIds } from '../character-store'
 import { addMemory } from '../memory-store'
+import { embedTextDetailed } from '../embeddings'
 
 const mockGetCharacter = vi.mocked(getCharacter)
 const mockGetMountedIds = vi.mocked(getMountedCharacterIds)
 const mockAddMemory = vi.mocked(addMemory)
+const mockEmbed = vi.mocked(embedTextDetailed)
 
 /** 测试辅助:造一个含 speak action 的 minimal BehaviorPlan */
 function makePlan(speakText: string | null): BehaviorPlan {
@@ -75,50 +80,51 @@ function makePlan(speakText: string | null): BehaviorPlan {
 describe('Round N: notifyOtherMountedCharacters(M8 灵魂↔灵魂 passive listening)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockEmbed.mockResolvedValue({ vector: [0.25, 0.75], real: true })
   })
 
-  it('无 source id → 跳过', () => {
-    const r = notifyOtherMountedCharacters(undefined, makePlan('hi'))
+  it('无 source id → 跳过', async () => {
+    const r = await notifyOtherMountedCharacters(undefined, makePlan('hi'))
     expect(r?.skipped).toBe('no_source')
     expect(mockAddMemory).not.toHaveBeenCalled()
   })
 
-  it('plan 不含 speak action → 跳过', () => {
+  it('plan 不含 speak action → 跳过', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b'])
-    const r = notifyOtherMountedCharacters('a', makePlan(null))
+    const r = await notifyOtherMountedCharacters('a', makePlan(null))
     expect(r?.skipped).toBe('no_speak_action')
     expect(mockAddMemory).not.toHaveBeenCalled()
   })
 
-  it('speak 但 text 为空 → 跳过', () => {
+  it('speak 但 text 为空 → 跳过', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b'])
-    const r = notifyOtherMountedCharacters('a', makePlan(''))
+    const r = await notifyOtherMountedCharacters('a', makePlan(''))
     expect(r?.skipped).toBe('no_speak_action')
     expect(mockAddMemory).not.toHaveBeenCalled()
   })
 
-  it('mounted 只有 source 自己 → 不写', () => {
+  it('mounted 只有 source 自己 → 不写', async () => {
     mockGetMountedIds.mockReturnValue(['a'])
-    const r = notifyOtherMountedCharacters('a', makePlan('hello'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hello'))
     expect(r?.skipped).toBe('no_other_mounted')
     expect(mockAddMemory).not.toHaveBeenCalled()
   })
 
-  it('mounted 空数组 → 不写', () => {
+  it('mounted 空数组 → 不写', async () => {
     mockGetMountedIds.mockReturnValue([])
-    const r = notifyOtherMountedCharacters('a', makePlan('hello'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hello'))
     expect(r?.skipped).toBe('no_other_mounted')
     expect(mockAddMemory).not.toHaveBeenCalled()
   })
 
-  it('2 mounted: 给非 source 的 character 写 event memory', () => {
+  it('2 mounted: 给非 source 的 character 写 event memory', async () => {
     mockGetMountedIds.mockReturnValue(['suzy', 'hina'])
     mockGetCharacter.mockImplementation((id: string) =>
       id === 'suzy'
         ? ({ id: 'suzy', name: 'Suzy' } as never)
         : null,
     )
-    const r = notifyOtherMountedCharacters('suzy', makePlan('master 晚安~'))
+    const r = await notifyOtherMountedCharacters('suzy', makePlan('master 晚安~'))
     expect(r?.written).toBe(1)
     expect(mockAddMemory).toHaveBeenCalledTimes(1)
     const [calledCharId, mem] = mockAddMemory.mock.calls[0]!
@@ -128,35 +134,36 @@ describe('Round N: notifyOtherMountedCharacters(M8 灵魂↔灵魂 passive liste
     expect(mem.text).toContain('master 晚安~')
     expect(mem.source).toBe('cross_character:suzy')
     expect(mem.importance).toBe(0.45)
-    expect(mem.embedding).toEqual([])
+    // v0.23：跨灵魂 event 写入真 embedding（或 hash 兜底），不再写空数组
+    expect(mem.embedding).toEqual([0.25, 0.75])
   })
 
-  it('3 mounted: 给两个非 source 都写一份', () => {
+  it('3 mounted: 给两个非 source 都写一份', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b', 'c'])
     mockGetCharacter.mockImplementation(
       (id: string) => ({ id, name: id.toUpperCase() } as never),
     )
-    const r = notifyOtherMountedCharacters('a', makePlan('hello world'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hello world'))
     expect(r?.written).toBe(2)
     expect(mockAddMemory).toHaveBeenCalledTimes(2)
     const targetIds = mockAddMemory.mock.calls.map((c) => c[0])
     expect(new Set(targetIds)).toEqual(new Set(['b', 'c']))
   })
 
-  it('source character 找不到 → 用 id 当 name fallback', () => {
+  it('source character 找不到 → 用 id 当 name fallback', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b'])
     mockGetCharacter.mockReturnValue(null) // source 查不到
-    const r = notifyOtherMountedCharacters('a', makePlan('hi'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hi'))
     expect(r?.written).toBe(1)
     const mem = mockAddMemory.mock.calls[0]?.[1]
     expect(mem?.text).toContain('a 对 master 说') // 用 source id
   })
 
-  it('text 超 200 字 → 截断', () => {
+  it('text 超 200 字 → 截断', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b'])
     mockGetCharacter.mockReturnValue({ id: 'a', name: 'A' } as never)
     const longText = '啊'.repeat(500)
-    notifyOtherMountedCharacters('a', makePlan(longText))
+    await notifyOtherMountedCharacters('a', makePlan(longText))
     const mem = mockAddMemory.mock.calls[0]?.[1]
     expect(mem?.text).toBeDefined()
     // 截到 200 char text body,加上 prefix "A 对 master 说: " 后总长
@@ -165,7 +172,7 @@ describe('Round N: notifyOtherMountedCharacters(M8 灵魂↔灵魂 passive liste
     expect(body.length).toBe(200)
   })
 
-  it('addMemory 抛 → 静默 console.warn,继续给下一个写,失败 id 进 skipped', () => {
+  it('addMemory 抛 → 静默 console.warn,继续给下一个写,失败 id 进 skipped', async () => {
     mockGetMountedIds.mockReturnValue(['a', 'b', 'c'])
     mockGetCharacter.mockReturnValue({ id: 'a', name: 'A' } as never)
     // b 写入抛错,c 应该照样写入
@@ -173,7 +180,7 @@ describe('Round N: notifyOtherMountedCharacters(M8 灵魂↔灵魂 passive liste
       throw new Error('disk full simulated')
     })
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const r = notifyOtherMountedCharacters('a', makePlan('hi'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hi'))
     expect(r?.written).toBe(1) // 只 c 成功
     expect(mockAddMemory).toHaveBeenCalledTimes(2) // 试了 2 次(b 抛 + c)
     expect(warnSpy).toHaveBeenCalled()
@@ -182,17 +189,29 @@ describe('Round N: notifyOtherMountedCharacters(M8 灵魂↔灵魂 passive liste
     warnSpy.mockRestore()
   })
 
-  it('getMountedCharacterIds 抛 → 整体 try/catch 兜底返 null', () => {
+  it('getMountedCharacterIds 抛 → 整体 try/catch 兜底返 null', async () => {
     mockGetMountedIds.mockImplementation(() => {
       throw new Error('character-store down')
     })
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const r = notifyOtherMountedCharacters('a', makePlan('hi'))
+    const r = await notifyOtherMountedCharacters('a', makePlan('hi'))
     expect(r).toBeNull()
     expect(warnSpy).toHaveBeenCalledWith(
       '[attention] notifyOtherMountedCharacters failed:',
       expect.any(Error),
     )
+    warnSpy.mockRestore()
+  })
+
+  it('embedding 抛错 → 降级为空向量仍写入，不阻塞跨灵魂记忆', async () => {
+    mockGetMountedIds.mockReturnValue(['a', 'b'])
+    mockGetCharacter.mockReturnValue({ id: 'a', name: 'A' } as never)
+    mockEmbed.mockRejectedValueOnce(new Error('embedding down'))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const r = await notifyOtherMountedCharacters('a', makePlan('hi'))
+    expect(r?.written).toBe(1)
+    const mem = mockAddMemory.mock.calls[0]?.[1]
+    expect(mem?.embedding).toEqual([])
     warnSpy.mockRestore()
   })
 })

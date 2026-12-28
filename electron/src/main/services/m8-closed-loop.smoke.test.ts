@@ -83,7 +83,7 @@ function makePlanWithSpeak(text: string): BehaviorPlan {
 }
 
 describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read)', () => {
-  it('A speak → B memory.db 写入 cross_character event,B planner 读出来', () => {
+  it('A speak → B memory.db 写入 cross_character event,B planner 读出来', async () => {
     // 1. 创建 A 和 B
     const A = createCharacter({
       name: 'Alpha',
@@ -109,7 +109,7 @@ describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read
 
     // 4. A speak
     const plan = makePlanWithSpeak('master 今天吃晚饭了吗?')
-    const r = notifyOtherMountedCharacters(A.id, plan)
+    const r = await notifyOtherMountedCharacters(A.id, plan)
 
     // Round N 写入应该成功 1 次(只写 B)
     expect(r).not.toBeNull()
@@ -154,7 +154,7 @@ describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read
     expect(planDefault.collectCrossCharacterContext()).toBeNull()
   })
 
-  it('mount 仅 active 1 个 → notifyOther 不写,planner 拿不到', () => {
+  it('mount 仅 active 1 个 → notifyOther 不写,planner 拿不到', async () => {
     const A = createCharacter({
       name: 'Solo',
       call_master_as: 'master',
@@ -165,7 +165,7 @@ describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read
     setMountedCharacterIds([A.id])
     setActiveCharacterId(A.id)
 
-    const r = notifyOtherMountedCharacters(
+    const r = await notifyOtherMountedCharacters(
       A.id,
       makePlanWithSpeak('one soul one speak'),
     )
@@ -176,7 +176,7 @@ describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read
     expect(events.length).toBe(0)
   })
 
-  it('3 mounted character 时,A speak → B/C 都拿到', () => {
+  it('3 mounted character 时,A speak → B/C 都拿到', async () => {
     const A = createCharacter({
       name: 'A',
       call_master_as: 'master',
@@ -202,7 +202,7 @@ describe.skipIf(!SHOULD_RUN)('M8 闭环 integration(Round N write + Round P read
     setMountedCharacterIds([A.id, B.id, C.id])
     setActiveCharacterId(A.id)
 
-    const r = notifyOtherMountedCharacters(
+    const r = await notifyOtherMountedCharacters(
       A.id,
       makePlanWithSpeak('hello everyone'),
     )

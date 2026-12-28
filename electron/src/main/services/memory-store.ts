@@ -164,6 +164,21 @@ export function deleteMemory(characterId: string, id: string): boolean {
   return r.changes > 0
 }
 
+/** 列出某角色全部记忆（不分页）— 真 embedding 迁移/回填时用 */
+export function listAllMemories(characterId: string): Memory[] {
+  const rows = ensureDb(characterId)
+    .prepare(`SELECT * FROM memories ORDER BY ts DESC`)
+    .all() as Array<Omit<Memory, 'embedding'> & { embedding: string }>
+  return rows.map((r) => ({ ...r, embedding: JSON.parse(r.embedding) as number[] }))
+}
+
+/** 更新单条记忆的 embedding（重嵌入迁移用） */
+export function updateMemoryEmbedding(characterId: string, id: string, embedding: number[]): void {
+  ensureDb(characterId)
+    .prepare(`UPDATE memories SET embedding = ? WHERE id = ?`)
+    .run(JSON.stringify(embedding), id)
+}
+
 export function countMemories(characterId: string): number {
   const r = ensureDb(characterId).prepare(`SELECT COUNT(*) as c FROM memories`).get() as { c: number }
   return r.c

@@ -12,6 +12,7 @@ import ErrorBoundary from './infra/ui/ErrorBoundary.vue'
 import ToastStack from './infra/ui/ToastStack.vue'
 import ApprovalDialog from './infra/ui/ApprovalDialog.vue'
 import CreatorStudioPanel from './infra/ui/CreatorStudioPanel.vue'
+import MotionFactoryPanel from './infra/ui/MotionFactoryPanel.vue'
 import OnboardingDialog from './infra/ui/OnboardingDialog.vue'
 import ServiceStatusPill from './infra/ui/ServiceStatusPill.vue'
 import KeyboardHelpCard from './infra/ui/KeyboardHelpCard.vue'
@@ -51,6 +52,8 @@ const keyboardHelpOpen = ref(false)
 const spotlightOpen = ref(false)
 const creatorStudioOpen = ref(false)
 const libraryOpen = ref(false)
+// v0.23：动作工坊（MotionFactoryPanel）此前是孤立组件，现接入设置「更多」/ 托盘 / 右键菜单同一套 action id
+const motionFactoryOpen = ref(false)
 const inputOpen = ref(false)
 const pinned = ref(true)
 const menuOpen = ref(false)
@@ -69,6 +72,7 @@ const passthroughEnabled = computed(
   () =>
     !settingsOpen.value &&
     !creatorStudioOpen.value &&
+    !motionFactoryOpen.value &&
     !menuOpen.value &&
     !libraryOpen.value &&
     !onboardingOpen.value &&
@@ -153,6 +157,9 @@ async function onMenuSelect(id: string): Promise<void> {
     case 'creator-studio':
       creatorStudioOpen.value = true
       break
+    case 'motion-factory':
+      motionFactoryOpen.value = true
+      break
     case 'library':
       libraryOpen.value = true
       break
@@ -214,7 +221,7 @@ function closeSettings(): void {
  * 会打开独立面板的入口先关设置面板，避免叠层遮挡。
  */
 async function onSettingsAction(id: string): Promise<void> {
-  const panelLaunchers = ['library', 'creator-studio', 'health-dashboard', 'soul-editor']
+  const panelLaunchers = ['library', 'creator-studio', 'motion-factory', 'health-dashboard', 'soul-editor']
   if (panelLaunchers.includes(id)) settingsOpen.value = false
   await onMenuSelect(id)
 }
@@ -560,6 +567,9 @@ onBeforeUnmount(() => {
       </ErrorBoundary>
       <ErrorBoundary scope="panel" label="创作工坊">
         <CreatorStudioPanel v-if="creatorStudioOpen" @close="creatorStudioOpen = false" />
+      </ErrorBoundary>
+      <ErrorBoundary scope="panel" label="动作工坊">
+        <MotionFactoryPanel v-if="motionFactoryOpen" @close="motionFactoryOpen = false" />
       </ErrorBoundary>
       <ErrorBoundary scope="panel" label="资源商店">
         <ResourceStorePanel v-if="libraryOpen" @close="libraryOpen = false" />

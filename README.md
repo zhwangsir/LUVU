@@ -1,22 +1,23 @@
 # LUVU
 
-硅基生命容器：Electron 桌面端。版本 0.22.0。维护中。
+硅基生命容器：Electron 桌面端。版本 0.22.0（v0.23 开发中，未发版）。维护中。
 
-> 路径：ALLProject/LUVU；最后更新：2026-10-09
+> 最后更新：2026-12-28
 
 ## 身份与远程
 
-- 前身 TiaLynn,2026-07-04 正名为 LUVU
-- origin: gitee.com/Winery_z/LUVU
-- github backup: github.com/zhwangsir/LUVU
+- 前身 TiaLynn，2026-07-04 正名为 LUVU
+- 远程仓库：https://github.com/zhwangsir/LUVU （origin，main 分支；公开）
+- 许可：MIT（第三方资产声明见 LICENSE；Live2D 模型不在仓库内分发）
 
-集群真相源：../ToIV/AGENTS.md
+## 文档
 
-## 文档五件套
-
-README / AGENTS / DEVELOPMENT / STATE.json / TEST_LOG。
-
-旧 docs 与 CONTRIBUTING 等已归档到 ALLProject/.archive/docs-legacy-20260827/LUVU/。不要再点旧 README 里的 docs/*.md 链接。
+- 根目录五件套：README / AGENTS / DEVELOPMENT / STATE.json / TEST_LOG
+- `docs/`（旧 36 份文档在 89137e8 移出仓库，内容已提炼为现行文档；历史原文可用 `git show 8c4d48a:<path>` 查看）：
+  - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 愿景 / 四大支柱 / 五大域 / 记忆 RAG / 工具 / 创造 / ADR
+  - [docs/SOUL_SCHEMA.md](docs/SOUL_SCHEMA.md) — 灵魂档案 schema v2.0 与迁移
+  - [docs/ROADMAP.md](docs/ROADMAP.md) — M0–M10 路线图与当前状态
+  - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — 安装 / 上手 / 权限 / 数据目录 / sidecar / 排障
 
 ## 四大支柱（0.21 口径，保留原 README 事实）
 
@@ -35,19 +36,35 @@ avatar（Live2D + 透明置顶）/ brain（多 LLM provider + RAG）/ presence�
 
 pnpm install 后 pnpm dev。根脚本还有 build / typecheck / test / package:mac|win|linux。
 
-首次配本地 LLM；可选 Live2D 与 sidecar。默认灵魂在 soul/。LICENSE：MIT。
+首次配本地 LLM（设置 → 大脑，或 Onboarding）；可选 Live2D 与 sidecar。默认灵魂在 soul/。
+
+### Live2D 模型（不入仓，需要自己获取）
+
+仓库不含 Live2D 模型（`.gitignore` 排除 `electron/models-library/`、`HuTao-Live2D/`、`public/live2d/`）。新克隆后：
+
+1. `python3 scripts/live2d-fetch-samples.py` — 从 Live2D 官方 sample-data 下载示例模型到 `public/live2d/samples/`（需联网）
+2. `python3 scripts/live2d-install-recommended.py`（或 `scripts/live2d-install-all.py`）— 安装到 `electron/models-library/`
+3. 重启 / 重扫模型，或在运行时把模型 `.zip` / 目录拖进窗口
+
+模型授权见 LICENSE 与 Live2D 官方条款（HuTao 等第三方模型仅个人使用，不要分发）。
+
+### TTS sidecar（可选）
+
+`bash sidecar/install.sh`（或 `--minimal`）→ 手动启动 `cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --port 5050` → 设置 → 声音 填 `tts_sidecar_url`。
+注意：主进程目前不会自动拉起 sidecar；不配时回退 macOS `say`。
 
 ## 注意
 
-默认无遥测。LLM/TTS/vision 走用户自配 endpoint。不分发角色资产。端口规划 36XX。push 时 origin 与 github 都推。
+默认无遥测。LLM / TTS / vision / embedding / ComfyUI 走用户自配 endpoint。不分发角色资产。远端只有 GitHub 一个 remote。
 
-## 用户接触面（原 README 仍成立的部分）
+## 用户接触面
 
 - 资源商店：Live2D / RVC / 在线 repo 浏览安装
 - 角色 picker：切灵魂；M8 mount 多灵魂并行入口
 - 创作工坊（M7）：ComfyUI 出图 / 图生图 / 文生视频 / 图生视频（i2v 真机跑通；t2v 需 ComfyUI 登录账号）
-- 动作工坊：prompt → LLM 生成 motion3.json
-- Spotlight、设置面板（LLM / TTS / RVC / vision / attention）
+- 动作工坊：prompt → LLM 生成 motion3.json（设置 → 更多 → 动作工坊 / 托盘菜单）
+- 长期记忆：LLM 自动抽取 + 真 embedding RAG（设置 → 大脑 → 记忆检索 配置 embedding endpoint/model）+ 每日反思（设置 → 灵魂 → 长期记忆）
+- Spotlight、设置面板（LLM / TTS / RVC / vision / attention / MCP）
 
 ## 架构摘要
 
@@ -57,7 +74,13 @@ Renderer：Vue 3 + Pinia + PixiJS Live2D。Main：LLM 路由、SQLite per-charac
 
 M0-M6 完成；M7 创造完成；M8 灵魂社会 0.22 收口（多灵魂同框 GUI：Q2 同框 + Q3 视觉强调 + active 热切换；跨灵魂情感闭环）；M9/M10 规划中。v0.22.0 将是第一个 GitHub Release。
 
+### 近期变化（v0.23 开发中，未发版 / 未打 tag）
+
+- 记忆与 RAG 真落地：OpenAI-compat `/v1/embeddings` 真语义向量 + 旧记忆自动重嵌入迁移 + 跨灵魂事件真 embedding；LLM 结构化记忆抽取（失败回退启发式）；dailyReflection 真总结 + 主进程定时器 + 设置入口；设置面板新增 Embedding 配置。
+- OpenAI-compat tool_calls 严格序列修复（回流 tool_results 时保留真实 function.name / arguments）。
+- 旧文档提炼为 `docs/` 四份现行文档；校正 README / DEVELOPMENT / sidecar 文档与代码不一致处（sidecar 不自动拉起等）。
+- 动作工坊 `MotionFactoryPanel` 接线（设置 → 更多 / 托盘 / onMenuSelect）。
+
 ## 资源占用（原 README）
 
 electron/models-library 可达数 GB；~/.luvu/chars 每角色 memory/history；sidecar venv 可选数 GB。
-

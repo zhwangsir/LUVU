@@ -339,7 +339,13 @@ export interface LuvuApi {
       options?: Partial<ChatOptions>
       provider_override?: { provider?: LlmProvider; endpoint?: string; api_key?: string; model?: string }
       tools?: ToolDefinition[]
-      tool_results?: Array<{ tool_use_id: string; content: string; is_error?: boolean }>
+      tool_results?: Array<{
+        tool_use_id: string
+        content: string
+        is_error?: boolean
+        name?: string
+        arguments?: string
+      }>
     }): Promise<{ ok: boolean; reason?: string }>
     abort(streamId: string): Promise<{ ok: boolean }>
     test(payload: {
@@ -779,7 +785,19 @@ export interface LuvuApi {
       reason?: string
     }>
     /** 每日 reflection — 角色总结今天发生了什么 */
-    dailyReflection(): Promise<{ ok: boolean; text?: string; reason?: string }>
+    dailyReflection(): Promise<{
+      ok: boolean
+      reflection?: {
+        id: string
+        kind: 'fact' | 'preference' | 'event' | 'reflection'
+        text: string
+        embedding: number[]
+        importance: number
+        source: string
+        ts: number
+      }
+      reason?: string
+    }>
     /**
      * v0.21 Round U:M8 灵魂社会 inspector 入口 — 列指定 character 的 cross-character
      * event memory(Round N 写入)。renderer UI 用来展示"哪个灵魂记得听过哪些话"。

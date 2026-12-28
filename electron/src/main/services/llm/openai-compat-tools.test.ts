@@ -247,4 +247,74 @@ describe('OpenAiCompatProvider tool_calls 流式累积', () => {
     expect(body.tools).toBeUndefined()
     expect(body.tool_choice).toBeUndefined()
   })
+
+  it('v0.23 tool_results 回流：assistant tool_calls 使用真实 name + arguments（严格 OpenAI 序列）', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      makeSseResponse([{ choices: [{ delta: { content: '画好了' }, finish_reason: 'stop' }] }]),
+    )
+    global.fetch = fetchMock
+
+    await provider.chatStream(
+      [{ role: 'user', content: '画一张开心的' }],
+      { model: 'test-model', temperature: 0.8 },
+      (evt) => events.push(evt),
+      undefined,
+      {
+        tool_results: [
+          {
+            tool_use_id: 'call_abc',
+            content: '已画好一张「happy」贴纸',
+            name: 'creative_generate_sticker',
+            arguments: '{"emotion":"happy"}',
+          },
+        ],
+      },
+    )
+
+    const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string) as {
+      messages: Array<Record<string, unknown>>
+    }
+    const assistantIdx = body.messages.findIndex((m) => m.role === 'assistant')
+    const toolIdx = body.messages.findIndex((m) => m.role === 'tool')
+    expect(assistantIdx).toBeGreaterThanOrEqual(0)
+    expect(toolIdx).toBeGreaterThan(assistantIdx)
+    const assistantMsg = body.messages[assistantIdx] as {
+      content: unknown
+      tool_calls?: Array<{ id: string; type: string; function: { name: string; arguments: string } }>
+    }
+    expect(assistantMsg.content).toBeNull()
+    expect(assistantMsg.tool_calls).toEqual([
+      {
+        id: 'call_abc',
+        type: 'function',
+        function: { name: 'creative_generate_sticker', arguments: '{"emotion":"happy"}' },
+      },
+    ])
+    const toolMsg = body.messages[toolIdx] as { content?: string; tool_call_id?: string }
+    expect(toolMsg.tool_call_id).toBe('call_abc')
+    expect(toolMsg.content).toBe('已画好一张「happy」贴纸')
+  })
+
+  it('v0.23 tool_results 未带 name/arguments → 兜底 unknown / {}（向后兼容旧调用方）', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      makeSseResponse([{ choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] }]),
+    )
+    global.fetch = fetchMock
+
+    await provider.chatStream(
+      [{ role: 'user', content: 'hi' }],
+      { model: 'test-model', temperature: 0.8 },
+      (evt) => events.push(evt),
+      undefined,
+      { tool_results: [{ tool_use_id: 'call_old', content: 'ok' }] },
+    )
+
+    const body = JSON.parse(fetchMock.mock.calls[0]![1]!.body as string) as {
+      messages: Array<Record<string, unknown>>
+    }
+    const assistantMsg = body.messages.find((m) => m.role === 'assistant') as {
+      tool_calls?: Array<{ function: { name: string; arguments: string } }>
+    }
+    expect(assistantMsg.tool_calls?.[0]?.function).toEqual({ name: 'unknown', arguments: '{}' })
+  })
 })

@@ -35,6 +35,18 @@ interface ToolUseRecord {
   input: Record<string, unknown>
 }
 
+/**
+ * v0.23：随 tool 结果一起回传真实 name + arguments（JSON 字符串）。
+ * OpenAI-compat 严格序列要求 assistant.tool_calls 里的 function.name / arguments 与发起时一致。
+ */
+interface ToolResultPayload {
+  tool_use_id: string
+  content: string
+  is_error?: boolean
+  name: string
+  arguments: string
+}
+
 /** v0.21：单个工具调用在灵动岛里的状态 */
 export interface ToolActivityItem {
   id: string
@@ -158,13 +170,13 @@ export const useDialogStore = defineStore('dialog', () => {
     ]
   }
 
-  /** v0.17 M2：发请求前调 memory.ragContext 拿长期记忆 — 800ms timeout，失败/超时静默 */
+  /** v0.17 M2：发请求前调 memory.ragContext 拿长期记忆 — 2500ms timeout（v0.23：真 embedding + 首次重嵌入需要更多时间），失败/超时静默 */
   async function fetchRagContext(userText: string): Promise<string> {
     try {
       const r = await Promise.race([
         window.api.memory.ragContext({ query_text: userText, k: 5 }),
         new Promise<{ ok: false; reason: string }>((resolve) =>
-          setTimeout(() => resolve({ ok: false, reason: 'timeout' }), 800),
+          setTimeout(() => resolve({ ok: false, reason: 'timeout' }), 2500),
         ),
       ])
       if (r.ok && 'context' in r && r.context) return r.context
@@ -280,16 +292,16 @@ export const useDialogStore = defineStore('dialog', () => {
     toolActivity.value = toolActivity.value.map((it) => (it.id === id ? { ...it, status } : it))
   }
 
-  async function runTools(calls: ToolUseRecord[]): Promise<
-    Array<{ tool_use_id: string; content: string; is_error?: boolean }>
-  > {
+  async function runTools(calls: ToolUseRecord[]): Promise<ToolResultPayload[]> {
     // 本批工具先标 running 追加到灵动岛（跨轮累积成完整工具链）
     toolActivity.value = [
       ...toolActivity.value,
       ...calls.map((c) => ({ id: c.id, name: c.name, status: 'running' as const })),
     ]
-    const results: Array<{ tool_use_id: string; content: string; is_error?: boolean }> = []
+    const results: ToolResultPayload[] = []
     for (const call of calls) {
+      // 发起时的工具名 + 序列化后的参数 — 回流给 OpenAI-compat 组 assistant.tool_calls
+      const callArgs = JSON.stringify(call.input ?? {})
       try {
         const r = await window.api.tools.run({
           invocation_id: call.id,
@@ -298,12 +310,19 @@ export const useDialogStore = defineStore('dialog', () => {
         })
         setToolStatus(call.id, r.ok ? 'ok' : 'error')
         if (r.ok) {
-          results.push({ tool_use_id: call.id, content: r.output ?? '(empty output)' })
+          results.push({
+            tool_use_id: call.id,
+            content: r.output ?? '(empty output)',
+            name: call.name,
+            arguments: callArgs,
+          })
         } else {
           results.push({
             tool_use_id: call.id,
             content: r.error ?? '(unknown error)',
             is_error: true,
+            name: call.name,
+            arguments: callArgs,
           })
         }
       } catch (e) {
@@ -312,6 +331,8 @@ export const useDialogStore = defineStore('dialog', () => {
           tool_use_id: call.id,
           content: e instanceof Error ? e.message : String(e),
           is_error: true,
+          name: call.name,
+          arguments: callArgs,
         })
       }
     }
@@ -320,7 +341,7 @@ export const useDialogStore = defineStore('dialog', () => {
 
   async function runOneRound(
     messages: ChatMessage[],
-    toolResults?: Array<{ tool_use_id: string; content: string; is_error?: boolean }>,
+    toolResults?: ToolResultPayload[],
   ): Promise<void> {
     const cfg = useConfigStore()
     if (!cfg.config) return

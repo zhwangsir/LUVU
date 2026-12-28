@@ -281,14 +281,14 @@ function skip(): void {
           <pre class="code">$ bash sidecar/install.sh
 $ cd sidecar/qwen-tts-server
 $ source .venv/bin/activate
-$ uvicorn main:app --host 127.0.0.1 --port 8765</pre>
+$ uvicorn main:app --host 127.0.0.1 --port 5050</pre>
 
           <label class="field">
             <span>Sidecar URL（装好 sidecar 后填）</span>
             <input
               v-model="ttsSidecarUrl"
               data-focus-target="step3"
-              placeholder="http://127.0.0.1:8765 — 留空则不启用 TTS"
+              placeholder="http://127.0.0.1:5050 — 留空则不启用 TTS"
               @input="ttsResult = null"
               @keydown.enter="finish"
             />

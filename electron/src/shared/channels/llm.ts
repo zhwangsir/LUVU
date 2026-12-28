@@ -21,7 +21,14 @@ export interface LlmChatStreamRequest {
     model?: string
   }
   tools?: ToolDefinition[]
-  tool_results?: Array<{ tool_use_id: string; content: string; is_error?: boolean }>
+  /** name/arguments 为 v0.23 新增：OpenAI-compat 严格序列回流需要真实 function.name 与 arguments JSON */
+  tool_results?: Array<{
+    tool_use_id: string
+    content: string
+    is_error?: boolean
+    name?: string
+    arguments?: string
+  }>
 }
 
 export interface LlmChatStreamResponse {
