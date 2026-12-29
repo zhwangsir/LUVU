@@ -242,7 +242,7 @@ export async function buildRagContext(queryText: string, k = 5): Promise<string>
   const active = getActiveCharacter()
   if (!active) return ''
   await ensureMemoryEmbeddings(active.id)
-  const { vector: queryEmbedding, real } = await embedTextDetailed(queryText)
+  const { vector: queryEmbedding, real } = await embedTextDetailed(queryText, { query: true })
   const hits = searchMemories(active.id, queryEmbedding, k)
   const relevant = real ? hits.filter((h) => h.score > 0.05) : hits
   if (relevant.length === 0) return ''

@@ -4,14 +4,15 @@
  * 用于 onboarding / settings 一键填充：扫常见本机端口 + 拉 /v1/models 拿可选模型。
  * 用户不用手填 endpoint / model id。
  *
- * 探测顺序（先 localhost 然后 127.0.0.1，因后者更稳）:
+ * 探测顺序:
  *   - LM Studio  127.0.0.1:1234
  *   - Ollama     127.0.0.1:11434
- *   - vLLM       127.0.0.1:8000
+ *   - oMLX/vLLM  127.0.0.1:8000（oMLX 默认端口；/v1/models 里 owned_by=omlx 时识别为 oMLX）
+ *   - oMLX 备用  127.0.0.1:8001（默认端口被占时 oMLX 常用手动改端口）
  *   - llama.cpp  127.0.0.1:8080
  *   - 用户填的自定义 endpoint
  *
- * 每个超时 2s，全部并行（5 个 < 3s 完成）。
+ * 每个超时 2s，全部并行（< 3s 完成）。
  *
  * 不验证模型 vision/tool 支持 — 那是 health-check 的事；本服务只做 discovery。
  */
@@ -45,7 +46,8 @@ interface ProbeTarget {
 const PROBE_TARGETS: ProbeTarget[] = [
   { endpoint: 'http://127.0.0.1:1234/v1', label: 'LM Studio' },
   { endpoint: 'http://127.0.0.1:11434/v1', label: 'Ollama' },
-  { endpoint: 'http://127.0.0.1:8000/v1', label: 'vLLM' },
+  { endpoint: 'http://127.0.0.1:8000/v1', label: 'vLLM / oMLX' },
+  { endpoint: 'http://127.0.0.1:8001/v1', label: 'oMLX (备用端口)' },
   { endpoint: 'http://127.0.0.1:8080/v1', label: 'llama.cpp' },
 ]
 
@@ -74,14 +76,18 @@ async function probeOne(target: ProbeTarget): Promise<DetectedEndpoint | { error
       return { error: `response too large (${buf.byteLength} bytes)` }
     }
     const data = JSON.parse(new TextDecoder().decode(buf)) as {
-      data?: Array<{ id?: string }>
+      data?: Array<{ id?: string; owned_by?: string }>
     }
     const models = Array.isArray(data.data)
       ? data.data.map((m) => m.id ?? '').filter((s) => s.length > 0)
       : []
+    // oMLX 的 /v1/models 会带 owned_by='omlx' — 不管落在哪个端口都识别成 oMLX
+    const isOmlx =
+      Array.isArray(data.data) &&
+      data.data.some((m) => typeof m.owned_by === 'string' && m.owned_by.toLowerCase() === 'omlx')
     return {
       endpoint: target.endpoint,
-      label: target.label,
+      label: isOmlx ? 'oMLX' : target.label,
       models,
       latencyMs: Date.now() - t0,
     }

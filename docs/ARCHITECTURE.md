@@ -29,13 +29,13 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 - **渲染层** `electron/src/renderer/src/` 五大域：
   - `avatar/`：Live2DStage / Live2DInstance（多实例同框）/ StickerOverlay / render（live2d-renderer、cubism-multi-context、motion-player、expression-matcher）/ layout / interaction（alpha-hit、window-interaction）/ plan-executor。
   - `brain/`：dialog store（流式 + tool loop + RAG 注入）、parser、token-estimate、dialog-export。
-  - `presence/`：speech store（TTS 队列 + wlipsync 嘴型）、stt（Web Speech）。
+  - `presence/`：speech store（TTS 队列 + wlipsync 嘴型）、stt（`voice-asr.ts` 麦克风 WAV 录音→主进程远程 ASR；`web-speech.ts` 可选 Web Speech）。
   - `hands/`：approval-store。
   - `infra/`：config / character stores、39 个 Vue 组件（SettingsPanel、CreatorStudioPanel、MotionFactoryPanel、ModelLibraryPanel、CharacterPicker、SoulEditor、EvalRunner…）、eventbus、主题。
   - **模块边界**：跨域只走 `infra/eventbus` 或 IPC；纯 util 可跨域。
 - **共享层** `electron/src/shared/`：types、tools、motion、attention、api.ts、25 个 channel 域（`channels/`），main / preload / renderer 共用类型契约。
 - **workspace 子包**：`packages/motion-factory`（motion3.json encoder / validator / scorer）、`packages/soul-loader`（soul 加载 / 迁移 / diff / merger / system-prompt）。
-- **sidecar** `sidecar/qwen-tts-server/`：FastAPI，`main.py` + `backends/{cosyvoice,f5tts,rvc}.py`；edge-tts 与 OpenAI-compat TTS 内置于 main.py。**主进程当前不会自动拉起 sidecar**，需手动启动并在 设置→声音 填 `tts_sidecar_url`。
+- **sidecar** `sidecar/qwen-tts-server/`：FastAPI，`main.py` + `backends/{cosyvoice,f5tts,rvc}.py`；edge-tts 与 OpenAI-compat TTS 内置于 main.py（v0.24：openai_compat 转发支持可选 Bearer，读 `LUVU_TTS_OPENAI_API_KEY` / `LUVU_TTS_API_KEY`，默认空=不发）。**主进程当前不会自动拉起 sidecar**，需手动启动并在 设置→声音 填 `tts_sidecar_url`。
 
 ## 3. 主体性循环
 
@@ -58,7 +58,7 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
   3. 跨灵魂 passive listening：active 的 speak 写入其他 mounted 角色 `event` 记忆（source `cross_character:<id>`，importance 0.45），**v0.23 起写入真 embedding（或 hash 兜底）**。
   4. 手动 `memory:add`（未带向量时自动补 embedding）。
   5. 每日反思：`kind='reflection'`、source `daily_reflection`。
-- **embedding**：`services/embeddings.ts`：`embedTextDetailed(text)` 调 OpenAI-compat `/v1/embeddings`（配置 `embedding_endpoint` + `embedding_model`，设置→大脑→「记忆检索 (Embedding)」可填）；未配/失败回退 32 维 hash，失败后 30s 冷却；`getRealEmbeddingDim()` 按 endpoint+model 缓存维度。
+- **embedding**：`services/embeddings.ts`：`embedTextDetailed(text, { query? })` 按 `embedding_provider` 走两种协议——默认 `openai_compat` 调 `/v1/embeddings`（`embedding_endpoint` + `embedding_model`）；`f16le`（v0.24，POST `/embed`，请求 `{"texts":[...],"query":bool}`，响应 `{"dim","format":"f16le","vectors":[base64]}`，本地解码 IEEE 754 binary16 小端，如 workstation:8388 的 bge-small-zh-v1.5，endpoint 可填 `http://host:8388` 或 `.../embed`）。设置→大脑→「记忆检索 (Embedding)」可配；未配/失败回退 32 维 hash，失败后 30s 冷却；`getRealEmbeddingDim()` 按 provider+endpoint+model 缓存维度。
 - **重嵌入迁移**：`ensureMemoryEmbeddings(characterId)` 在 `buildRagContext` 前运行——真 embedding 模式下把维度不匹配的旧记忆（32 维 hash、空向量）逐条重嵌入并回写；全部匹配时不发请求。
 - **RAG 注入**：dialog `fetchRagContext`（2.5s 超时）→ IPC `memory:rag-context` → `buildRagContext`（真模式过滤 score ≤ 0.05 的低相关命中）→ 拼入 system prompt；主进程 `ipc/llm.ts` 只在 renderer 未注入时兜底注入（避免双份 RAG / 双 embedding 请求）。
 - **每日反思**：`dailyReflection()` 幂等（本地自然日）；LLM 写 60~150 字第一人称日记式反思（未配 LLM 用确定性统计摘要兜底）；主进程 `startDailyReflectionScheduler()` 启动 60s 后检查 + 每 30 分钟检查；设置→灵魂→「长期记忆」提供「生成今日反思」手动入口。
@@ -80,8 +80,10 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 ## 8. 语音（presence）
 
-- 后端：edge-tts（默认，需联网）、OpenAI-compat TTS、CosyVoice2-0.5B / F5-TTS / RVC 封装（sidecar）；8 情绪 `emotion_voice_map`；mood-aware prosody；wlipsync AudioWorklet 5 元音嘴型；macOS `say` fallback。
-- STT：默认 Web Speech API（F8 / 鼠标侧键 push-to-talk）；sidecar `/v1/audio/transcribe` faster-whisper 本地转写。
+- TTS：`tts_provider='openai_compat'`（v0.24 首发配置，POST `/v1/audio/speech`：model/input/voice/response_format/speed，适配 VoiceStudio + OmniVoice；Bearer 可选默认不发，`tts_api_key` 或环境变量 `LUVU_TTS_API_KEY`；失败返回清晰错误 + 渲染层 toast，不静默回退）、`sidecar`（本地 FastAPI + edge-tts / RVC，全失败 fallback macOS `say`）、`macos_say`（本地兜底）、`none`；sidecar 用 8 情绪 `emotion_voice_map`；mood-aware prosody；wlipsync AudioWorklet 5 元音嘴型。
+- ASR：`asr_provider='openai_compat'`（默认）—— `presence/stt/voice-asr.ts` 用 getUserMedia + Web Audio 录 WAV 16k 单声道 → IPC `asr:transcribe` → 主进程 `services/asr.ts` POST `/v1/audio/transcriptions`（multipart file/model/language/response_format，如 Qwen3-ASR；3900 VoiceStudio 同协议端点也可配）；Bearer 可选默认不发（`asr_api_key` / 环境变量 `LUVU_ASR_API_KEY`）；失败在输入框 placeholder + toast 清晰报错，**不静默回退 Web Speech**；`web_speech` 需显式选择（可能走云端）；旧 sidecar `/v1/audio/transcribe` faster-whisper 仍在。
+- 打断（barge-in 第一版，v0.24）：`presence/voice/barge-in.ts` 能量 VAD（RMS ≥ 0.045 连续 180ms，启动宽限 350ms）在 TTS 播放期间旁路监听麦克风；触发 → `speech.stop('barge-in')` 立即停播并丢弃剩余句 → `voice:listen-requested` 打开 InputBar 并自动开始录音。**不含回声消除**：外放可能被自己的播报声误触发（可设 `voice_barge_in=false` 关闭，建议戴耳机）。
+- 语音延迟：`presence/stores/voice-latency.ts` 记录最近一轮 `asrMs`（停止录音→识别文本）、`asrToLlmFirstMs`、`llmDoneToPlaybackMs`（可为负=首句提前开播）、`totalMs`（停止录音→播报结束；被打断则到打断时刻）与 `totalFromRecordStartMs`；显示在 设置→声音 与状态灯 TTS hover。
 
 ## 9. M8 多灵魂社会
 
@@ -93,7 +95,7 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 ## 10. 数据目录与配置
 
-- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens、embedding_endpoint/model、tts_provider/tts_sidecar_url、RVC 参数、comfyui_endpoint、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。默认 `llm_provider='openai_compat'`，endpoint/model 留空等用户配置。
+- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens/llm_disable_thinking、embedding_provider/endpoint/model、tts_provider/tts_sidecar_url/tts_model/tts_voice/tts_api_key、asr_provider/asr_endpoint/asr_model/asr_language/asr_api_key/voice_barge_in、RVC 参数、comfyui_endpoint、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。语音密钥默认留空（不发送 Authorization），可回退环境变量 `LUVU_TTS_API_KEY` / `LUVU_ASR_API_KEY`。默认 `llm_provider='openai_compat'`、`embedding_provider='openai_compat'`，endpoint/model 留空等用户配置；`llm_disable_thinking=true` 时 openai_compat 请求附带 `chat_template_kwargs: { enable_thinking: false }`（oMLX + Qwen4 实测生效）。
 - `~/.luvu/chars/<id>/`：`character.json`、`soul/*.yaml`、`memory.db`、`history.sqlite`、`preferences.json` 等。
 - `~/.luvu/history.sqlite`（无 active character 时兜底）、`stickers/`、`logs/main.log`（10MB 轮转 + 敏感字段 redact）、`voice_clones/`、`cosyvoice-repo/`、`models-tts/`、`install.log`、`window-state.json`。
 - 设置面板可改配置并支持导出/导入配置（SettingsPanel 底部「更多」相关入口）。

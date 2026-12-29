@@ -17,6 +17,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useConfigStore } from '../stores/config'
 import { useDialogStore } from '../../brain/stores/dialog'
+import { useVoiceLatencyStore } from '../../presence/stores/voice-latency'
 import { bus } from '../eventbus'
 
 type DotStatus = 'ok' | 'down' | 'unconfigured' | 'untested'
@@ -33,6 +34,7 @@ type SettingsTabHint = 'llm' | 'tts'
 const emit = defineEmits<{ (e: 'open-settings', tab?: SettingsTabHint): void }>()
 const cfg = useConfigStore()
 const dialog = useDialogStore()
+const voiceLatency = useVoiceLatencyStore()
 
 const llmState = ref<ServiceState>({ status: 'untested', ts: Date.now() })
 const ttsState = ref<ServiceState>({ status: 'untested', ts: Date.now() })
@@ -137,14 +139,13 @@ async function probeTtsInitial(c: typeof cfg.config & object): Promise<void> {
     : c.tts_sidecar_url
   if (!ttsUrl) return
   try {
-    const r = await fetch(`${ttsUrl.replace(/\/+$/, '')}/`, {
-      signal: AbortSignal.timeout(2000),
-    })
+    // v0.24：统一走主进程探测（sidecar: /healthz；openai_compat: /health + /v1/audio/voices 鉴权检查）
+    const r = await window.api.tts.probe()
     if (!mounted) return
     bus.emit('service:status', {
       service: 'tts',
       status: r.ok ? 'ok' : 'down',
-      ...(!r.ok && { reason: `HTTP ${r.status}` }),
+      ...(!r.ok && { reason: (r.reason ?? 'unreachable').slice(0, 100) }),
     })
   } catch (e) {
     if (!mounted) return
@@ -222,6 +223,17 @@ const tooltip = computed<string>(() => {
   const detail = currentConfigHint(hovered.value)
   let out = detail ? `${base}\n${detail}` : base
   if (st.reason && st.status === 'down') out += `\n${st.reason}`
+  // v0.24：TTS hover 时顺带显示上一轮语音延迟（ASR/LLM 首字/出声/整轮）
+  if (hovered.value === 'tts' && voiceLatency.last) {
+    const v = voiceLatency.last
+    const parts: string[] = []
+    if (v.asrMs !== undefined) parts.push(`ASR ${v.asrMs}ms`)
+    if (v.asrToLlmFirstMs !== undefined) parts.push(`LLM首字 ${v.asrToLlmFirstMs}ms`)
+    if (v.llmDoneToPlaybackMs !== undefined) parts.push(`出声 ${v.llmDoneToPlaybackMs}ms`)
+    if (v.totalMs !== undefined) parts.push(`整轮 ${v.totalMs}ms`)
+    if (parts.length > 0) out += `\n上次语音轮：${parts.join(' · ')}${v.interrupted ? '（被打断）' : ''}`
+    else if (v.asrError || v.ttsError) out += `\n上次语音轮失败：${(v.asrError || v.ttsError || '').slice(0, 80)}`
+  }
   return out
 })
 
@@ -241,7 +253,7 @@ function currentConfigHint(svc: 'llm' | 'tts' | 'vision'): string {
         : []
     if (list.length === 0) return ''
     const more = list.length > 1 ? ` (+${list.length - 1} fallback)` : ''
-    return `sidecar: ${list[0]}${more}`
+    return `TTS: ${list[0]}${more}`
   }
   // vision
   if (c.vision_model) return `模型: ${c.vision_model}`

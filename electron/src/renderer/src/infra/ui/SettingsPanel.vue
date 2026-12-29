@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useConfigStore } from '../stores/config'
+import { useVoiceLatencyStore } from '../../presence/stores/voice-latency'
 import { bus } from '../eventbus'
 import { useThemeMode } from './useThemeMode'
 import DiskUsageDialog from './DiskUsageDialog.vue'
@@ -20,6 +21,7 @@ const props = defineProps<{ initialTab?: SettingsTab }>()
 const emit = defineEmits<{ (e: 'close'): void; (e: 'action', id: string): void }>()
 
 const cfg = useConfigStore()
+const voiceLatency = useVoiceLatencyStore()
 
 /**
  * v0.21 修复对比度：面板底色跟随 app 主题。
@@ -49,6 +51,9 @@ function blankConfig(): RuntimeConfig {
     llm_api_key: '',
     tts_provider: 'sidecar',
     tts_sidecar_url: '',
+    tts_model: 'omnivoice',
+    tts_voice: '',
+    tts_api_key: '',
     rvc_voice: '',
     rvc_f0_up_key: 0,
     rvc_index_rate: 0.75,
@@ -68,8 +73,15 @@ function blankConfig(): RuntimeConfig {
     emotion_decay_per_minute: 0.1,
     flip_probability: 0.15,
     emotion_voice_map: {},
+    embedding_provider: 'openai_compat',
     embedding_endpoint: '',
     embedding_model: '',
+    asr_provider: 'openai_compat',
+    asr_endpoint: '',
+    asr_model: 'qwen3-asr-1.7b',
+    asr_language: 'zh',
+    asr_api_key: '',
+    voice_barge_in: true,
     openai_compat_merge_system: true,
     chinese_llm_enhance: true,
   }
@@ -274,6 +286,11 @@ function formatPct(e: Event): string {
 function formatHz(e: Event): string {
   const v = parseInt((e.target as HTMLInputElement).value, 10)
   return v >= 0 ? `+${v}Hz` : `${v}Hz`
+}
+/** v0.24：语音延迟展示（-1 之类负值表示提前/占位） */
+function fmtVoiceMs(v: number | undefined): string {
+  if (v === undefined) return '—'
+  return v < 0 ? `${v} ms（提前）` : `${Math.round(v)} ms`
 }
 
 async function refreshRvcVoices(): Promise<void> {
@@ -963,6 +980,23 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
             </span>
           </div>
         </label>
+        <label v-if="form.llm_provider === 'openai_compat'">
+          <span>思考模式</span>
+          <div class="check-row">
+            <input
+              type="checkbox"
+              :checked="form.llm_disable_thinking === true"
+              @change="(e) => { form.llm_disable_thinking = (e.target as HTMLInputElement).checked; markDirty() }"
+            />
+            <span class="check-label">
+              关闭思考（enable_thinking=false）
+              <span class="check-hint">
+                oMLX + Qwen4 等支持 chat_template_kwargs 的本地模型可开：首字更快，记忆抽取/反思这类小
+                max_tokens 辅助调用不会被思考过程吃光。不支持的端点保持关闭。
+              </span>
+            </span>
+          </div>
+        </label>
         <label>
           <span>中文增强</span>
           <div class="check-row">
@@ -994,26 +1028,38 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
       <section style="margin-top: 18px">
         <h3>记忆检索 (Embedding) <span class="beta-tag">可选</span></h3>
         <label>
+          <span>协议</span>
+          <select v-model="form.embedding_provider" @change="markDirty">
+            <option value="openai_compat">OpenAI 兼容 (/v1/embeddings)</option>
+            <option value="f16le">f16le 自定义 (POST /embed)</option>
+          </select>
+        </label>
+        <label>
           <span>Endpoint</span>
           <input
             v-model="form.embedding_endpoint"
             type="text"
-            placeholder="如 http://127.0.0.1:1234/v1（留空 = 本地 hash 兜底）"
+            :placeholder="form.embedding_provider === 'f16le'
+              ? '如 http://workstation:8388/embed（或只填 http://workstation:8388）'
+              : '如 http://127.0.0.1:1234/v1（留空 = 本地 hash 兜底）'"
             @input="markDirty"
             @blur="form.embedding_endpoint = normalizeSimpleUrl(form.embedding_endpoint); markDirty()"
           />
         </label>
         <label>
-          <span>Model</span>
+          <span>Model{{ form.embedding_provider === 'f16le' ? '（可选，仅备注）' : '' }}</span>
           <input
             v-model="form.embedding_model"
             type="text"
-            placeholder="如 text-embedding-nomic-embed-text-v1.5"
+            :placeholder="form.embedding_provider === 'f16le'
+              ? '如 bge-small-zh-v1.5（不发给服务）'
+              : '如 text-embedding-nomic-embed-text-v1.5'"
             @input="markDirty"
           />
         </label>
         <p class="hint">
-          用于长期记忆 RAG 与工具按需检索（OpenAI 兼容 /v1/embeddings，如 LM Studio / Ollama / vLLM / 在线 API）。
+          用于长期记忆 RAG 与工具按需检索。OpenAI 兼容：/v1/embeddings（LM Studio / Ollama / vLLM / 在线 API）；
+          f16le 自定义：POST /embed，请求 {"texts":[...],"query":bool}，响应 {"dim":512,"format":"f16le","vectors":[base64]}（如 workstation:8388 的 bge-small-zh-v1.5）。
           留空则退回本地 32 维 hash（不联网，但只是很弱的字符匹配）。填入后旧记忆会在下次检索时自动重嵌入。
         </p>
       </section>
@@ -1087,20 +1133,137 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
         <label>
           <span>方案</span>
           <select v-model="form.tts_provider" @change="markDirty">
+            <option value="openai_compat">OpenAI 兼容 TTS（VoiceStudio 等）</option>
             <option value="sidecar">本地 sidecar（FastAPI）</option>
+            <option value="macos_say">本机 macOS say（兜底）</option>
             <option value="none">关闭语音</option>
           </select>
         </label>
         <label>
-          <span>Sidecar URL</span>
-          <input v-model="form.tts_sidecar_url" type="text" placeholder="http://127.0.0.1:5050" @input="markDirty" @blur="form.tts_sidecar_url = normalizeSimpleUrl(form.tts_sidecar_url as string); markDirty()" />
+          <span>Endpoint</span>
+          <input
+            v-model="form.tts_sidecar_url"
+            type="text"
+            :placeholder="form.tts_provider === 'openai_compat'
+              ? '如 http://host:3900（或完整 /v1/audio/speech）'
+              : 'http://127.0.0.1:5050'"
+            @input="markDirty"
+            @blur="form.tts_sidecar_url = normalizeSimpleUrl(form.tts_sidecar_url as string); markDirty()"
+          />
         </label>
+        <template v-if="form.tts_provider === 'openai_compat'">
+          <label>
+            <span>Model</span>
+            <input v-model="form.tts_model" type="text" placeholder="omnivoice" @input="markDirty" />
+          </label>
+          <label>
+            <span>Voice</span>
+            <input v-model="form.tts_voice" type="text" placeholder="default（VoiceStudio 音色 ID / 名称 / default）" @input="markDirty" />
+          </label>
+          <label>
+            <span>API Key</span>
+            <input
+              v-model="form.tts_api_key"
+              type="password"
+              placeholder="默认留空 = 不发送 Authorization（可用环境变量 LUVU_TTS_API_KEY）"
+              @input="markDirty"
+            />
+          </label>
+          <p class="hint">
+            OpenAI 兼容 /v1/audio/speech（如 VoiceStudio + OmniVoice）。默认不发送 Bearer 头；只有填了
+            API Key（或环境变量 LUVU_TTS_API_KEY）才附带 Authorization。鉴权失败/端点不可达会明确报错，不静默回退到云端 edge-tts。
+          </p>
+        </template>
         <div class="row">
           <button class="ghost" @click="probeTts">探测</button>
           <span v-if="ttsHealth" :class="['result', ttsHealth.ok ? 'ok' : 'bad']">
             {{ ttsHealth.ok ? `✓ ${ttsHealth.status}` : `✗ ${ttsHealth.reason ?? ttsHealth.status}` }}
           </span>
         </div>
+        <label>
+          <span>播报打断</span>
+          <div class="check-row">
+            <input
+              type="checkbox"
+              :checked="form.voice_barge_in !== false"
+              @change="(e) => { form.voice_barge_in = (e.target as HTMLInputElement).checked; markDirty() }"
+            />
+            <span class="check-label">
+              播报中检测到人声立即停播并转入聆听（barge-in）
+              <span class="check-hint">
+                第一版能量 VAD：无回声消除，外放时 LUVU 自己的声音可能误触发（建议戴耳机）；
+                连续约 180ms 人声才触发，播放开始后 350ms 为宽限期，仅检测到语音即停播。
+              </span>
+            </span>
+          </div>
+        </label>
+        <div v-if="voiceLatency.last" class="voice-latency">
+          <p class="hint" style="margin-bottom: 4px">
+            <b>上次语音链路延迟</b>
+            <template v-if="voiceLatency.last.interrupted">（被打断：{{ voiceLatency.last.interruptedBy }}）</template>
+            <template v-else-if="voiceLatency.last.asrError">（识别失败）</template>
+            <template v-else-if="voiceLatency.last.ttsError">（合成失败）</template>
+            <template v-else-if="voiceLatency.last.playbackEndAt">（已完成）</template>
+            <template v-else>（进行中…）</template>
+          </p>
+          <p v-if="voiceLatency.last.asrText" class="hint" style="margin: 0">识别文本：{{ voiceLatency.last.asrText }}</p>
+          <p class="hint" style="margin: 0">
+            录音结束 → 识别文本：{{ fmtVoiceMs(voiceLatency.last.asrMs) }} ·
+            识别完成 → LLM 首字：{{ fmtVoiceMs(voiceLatency.last.asrToLlmFirstMs) }} ·
+            LLM 完成 → 开始出声：{{ fmtVoiceMs(voiceLatency.last.llmDoneToPlaybackMs) }} ·
+            整轮总时长：{{ fmtVoiceMs(voiceLatency.last.totalMs) }}
+          </p>
+          <p v-if="voiceLatency.last.totalFromRecordStartMs !== undefined" class="hint" style="margin: 0">
+            从开始录音算整轮：{{ fmtVoiceMs(voiceLatency.last.totalFromRecordStartMs) }}
+          </p>
+          <p v-if="voiceLatency.last.asrError" class="hint" style="margin: 0; color: #c0392b">错误：{{ voiceLatency.last.asrError }}</p>
+          <p v-if="voiceLatency.last.ttsError" class="hint" style="margin: 0; color: #c0392b">TTS 错误：{{ voiceLatency.last.ttsError }}</p>
+        </div>
+      </section>
+
+      <section style="margin-top: 18px">
+        <h3>语音识别 (ASR)</h3>
+        <label>
+          <span>方案</span>
+          <select v-model="form.asr_provider" @change="markDirty">
+            <option value="openai_compat">OpenAI 兼容 ASR（Qwen3-ASR 等）</option>
+            <option value="web_speech">浏览器 Web Speech（可能走云端）</option>
+            <option value="none">关闭语音识别</option>
+          </select>
+        </label>
+        <template v-if="form.asr_provider === 'openai_compat'">
+          <label>
+            <span>Endpoint</span>
+            <input
+              v-model="form.asr_endpoint"
+              type="text"
+              placeholder="如 http://host:3910（或完整 /v1/audio/transcriptions）"
+              @input="markDirty"
+              @blur="form.asr_endpoint = normalizeSimpleUrl(form.asr_endpoint ?? ''); markDirty()"
+            />
+          </label>
+          <label>
+            <span>Model</span>
+            <input v-model="form.asr_model" type="text" placeholder="qwen3-asr-1.7b" @input="markDirty" />
+          </label>
+          <label>
+            <span>Language</span>
+            <input v-model="form.asr_language" type="text" placeholder="zh（留空 = 自动）" @input="markDirty" />
+          </label>
+          <label>
+            <span>API Key</span>
+            <input
+              v-model="form.asr_api_key"
+              type="password"
+              placeholder="默认留空 = 不发送 Authorization（可用环境变量 LUVU_ASR_API_KEY）"
+              @input="markDirty"
+            />
+          </label>
+          <p class="hint">
+            POST /v1/audio/transcriptions（multipart：file / model / language）。默认不发送 Bearer 头；只有填了
+            API Key（或环境变量 LUVU_ASR_API_KEY）才附带 Authorization。识别失败会明确报错，不会悄悄改用 Web Speech。
+          </p>
+        </template>
       </section>
 
       <section v-show="false"><!-- 节奏 section 已并入 TTS tab，下面那个原 section 也放 TTS tab --></section>
@@ -1119,7 +1282,7 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
       <div v-show="activeTab === 'tts'">
       <section>
         <h3>语音节奏（底座 TTS）</h3>
-        <p class="hint">不论是否启用 RVC，文字都先经 edge_tts 生成，下面参数控制原始语音的语速、音量、音调。</p>
+        <p class="hint">控制合成语音的语速 / 音量 / 音调。本地 sidecar 模式透传给 edge_tts；OpenAI 兼容 TTS 模式把语速映射为 speed（音量 / 音调仅 sidecar 生效）。</p>
         <label>
           <span>语速</span>
           <div class="row" style="flex: 1; gap: 8px; align-items: center">

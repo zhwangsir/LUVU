@@ -2,9 +2,14 @@
  * TTS IPC handlers — 从 ipc/system.ts 剥离 (v0.13 audit architecture HIGH)。
  *
  * 包含：
- *   - tts:speak — 主 IPC：先试 sidecar (含 RVC + 节奏参数透传)，fallback macOS say
+ *   - tts:speak — 主 IPC：按 tts_provider 分发
+ *       · sidecar      本地 FastAPI sidecar（text/voice/emotion + RVC + 节奏参数透传），失败 fallback macOS say
+ *       · openai_compat OpenAI 兼容 /v1/audio/speech（VoiceStudio 等：model/input/voice/response_format/speed），
+ *                        Bearer 可选（默认不发），失败直接返回清晰错误，不静默回退
+ *       · macos_say    本机 say（本地兜底）
+ *       · none         关闭语音
  *   - tts:list-rvc-voices — 列 workstation RVC 已训练音色
- *   - tts:probe — sidecar 健康检查
+ *   - tts:probe — 健康/鉴权检查（sidecar: /healthz；openai_compat: /health + /v1/audio/voices）
  *   - stripEmotionPrefix — LLM 输出「（害羞）」类前缀剥离
  *   - macSayToWav — macOS `say` 兜底合成
  */
@@ -16,6 +21,13 @@ import { join } from 'node:path'
 import { loadConfig } from '../services/config-store'
 import { validateSidecarUrl } from '../services/url-guard'
 import { adjustProsody } from '../services/tts/prosody'
+import {
+  describeVoiceHttpError,
+  openaiSpeechUrl,
+  resolveVoiceApiKey,
+  voiceAuthHeaders,
+  voiceServiceRoot,
+} from '../services/voice-endpoints'
 import { ttsListRvcVoices, ttsProbe, ttsSpeak } from '@shared/channels/tts'
 import { handleInvoke } from './channel-helpers'
 
@@ -38,6 +50,14 @@ function stripEmotionPrefix(text: string): string {
     s = s.slice(m[0].length)
   }
   return s.trim()
+}
+
+/** LUVU 的 "+10%" 语速字符串 → OpenAI speech speed 倍数（0.25~4.0） */
+function prosodyRateToSpeed(rate: string | undefined): number {
+  const m = (rate ?? '').match(/(-?\d+(?:\.\d+)?)/)
+  const pct = m ? Number(m[1]) : 0
+  const speed = Number.isFinite(pct) ? 1 + pct / 100 : 1
+  return Math.round(Math.min(4, Math.max(0.25, speed)) * 100) / 100
 }
 
 async function macSayToWav(text: string): Promise<
@@ -66,20 +86,86 @@ async function macSayToWav(text: string): Promise<
   }
 }
 
+function configuredTtsUrls(raw: string | string[]): string[] {
+  return Array.isArray(raw) ? raw.filter((u) => u && u.trim()) : raw ? [raw] : []
+}
+
 export function registerTtsIpc(): void {
   handleInvoke(ttsSpeak, async (payload) => {
       const cfg = loadConfig()
+      const provider = cfg.tts_provider
       const emotion = payload.emotion ?? 'neutral'
       const voiceId = payload.voice ?? cfg.emotion_voice_map[emotion] ?? 'clone_base'
       const cleanText = stripEmotionPrefix(payload.text)
       if (!cleanText) return { ok: false, reason: 'empty-text-after-strip' }
-      const ttsPayloadText = cleanText
-      if (cfg.tts_provider === 'sidecar' && cfg.tts_sidecar_url) {
-        const urls = Array.isArray(cfg.tts_sidecar_url)
-          ? cfg.tts_sidecar_url.filter((u) => u && u.trim())
-          : cfg.tts_sidecar_url
-            ? [cfg.tts_sidecar_url]
-            : []
+      if (provider === 'none') return { ok: false, reason: '语音已关闭（tts_provider=none）' }
+
+      const urls = configuredTtsUrls(cfg.tts_sidecar_url)
+      const apiKey = resolveVoiceApiKey('tts', cfg.tts_api_key)
+
+      // v0.24：OpenAI 兼容 TTS（VoiceStudio 等）—— 失败明确报错，不静默回退到其它方案
+      if (provider === 'openai_compat') {
+        if (urls.length === 0) {
+          return {
+            ok: false,
+            reason:
+              'TTS 端点未配置（tts_sidecar_url）— 请在 设置→声音 填写 OpenAI 兼容 TTS 地址（如 http://host:3900）',
+          }
+        }
+        const prosody = adjustProsody(
+          { rate: cfg.tts_rate ?? '+0%', pitch: cfg.tts_pitch ?? '+0Hz' },
+          payload.emotion,
+          payload.intensity,
+        )
+        const model = cfg.tts_model?.trim() || 'omnivoice'
+        const voice = cfg.tts_voice?.trim() || 'default'
+        const body = {
+          model,
+          input: cleanText,
+          voice,
+          response_format: 'mp3',
+          speed: prosodyRateToSpeed(prosody.rate),
+        }
+        let lastError = 'TTS 请求失败'
+        for (const baseUrl of urls) {
+          const guard = validateSidecarUrl(baseUrl)
+          if (!guard.ok) {
+            lastError = `TTS 端点被安全校验拦截: ${guard.reason ?? 'invalid url'}`
+            console.warn(`[tts] ${lastError}`)
+            continue
+          }
+          const url = openaiSpeechUrl(baseUrl)
+          const t0 = Date.now()
+          try {
+            const r = await fetch(url, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', ...voiceAuthHeaders(apiKey) },
+              body: JSON.stringify(body),
+              signal: AbortSignal.timeout(30_000),
+            })
+            if (r.ok) {
+              const buf = await r.arrayBuffer()
+              const mime = r.headers.get('content-type') || 'audio/mpeg'
+              console.log(
+                `[tts] openai_compat ok ${url} model=${model} voice=${voice} emotion=${emotion} bytes=${(buf.byteLength / 1024).toFixed(1)}KB dt=${Date.now() - t0}ms`,
+              )
+              return { ok: true, audio_b64: Buffer.from(buf).toString('base64'), mime }
+            }
+            const errText = await r.text().catch(() => '')
+            const err = describeVoiceHttpError('tts', r.status, errText, Boolean(apiKey))
+            lastError = err.reason
+            console.warn(`[tts] openai_compat ${url} 失败: ${err.reason}`)
+          } catch (e) {
+            lastError = `TTS 端点不可达（${url}）: ${e instanceof Error ? e.message : String(e)}`
+            console.warn(`[tts] ${lastError}`)
+          }
+        }
+        return { ok: false, reason: lastError }
+      }
+
+      // 本地 sidecar（兼容旧行为：全部失败 fallback macOS say）
+      let lastSidecarError: string | null = null
+      if (provider === 'sidecar' && urls.length > 0) {
         for (let i = 0; i < urls.length; i++) {
           const baseUrl = urls[i]!
           const guard = validateSidecarUrl(baseUrl)
@@ -92,7 +178,7 @@ export function registerTtsIpc(): void {
             const url = `${baseUrl.replace(/\/+$/, '')}/v1/audio/speech`
             const t0 = Date.now()
             const body: Record<string, unknown> = {
-              text: ttsPayloadText,
+              text: cleanText,
               voice: tryVoice,
               emotion,
             }
@@ -125,7 +211,7 @@ export function registerTtsIpc(): void {
             // 合理的 RVC 合成 < 8s（含 RVC 转音色），15s 留余量
             const r = await fetch(url, {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
+              headers: { 'content-type': 'application/json', ...voiceAuthHeaders(apiKey) },
               body: JSON.stringify(body),
               signal: AbortSignal.timeout(15_000),
             })
@@ -138,21 +224,28 @@ export function registerTtsIpc(): void {
               return { ok: true, audio_b64: Buffer.from(buf).toString('base64'), mime }
             }
             const errText = await r.text().catch(() => '')
-            console.warn(`[tts] sidecar ${baseUrl} HTTP ${r.status} ${errText.slice(0, 100)}，try next`)
+            const err = describeVoiceHttpError('tts', r.status, errText, Boolean(apiKey))
+            lastSidecarError = err.reason
+            console.warn(`[tts] sidecar ${baseUrl} ${err.reason}，try next`)
           } catch (e) {
+            lastSidecarError = `TTS 端点不可达（${baseUrl}）: ${e instanceof Error ? e.message : String(e)}`
             console.warn(`[tts] sidecar ${baseUrl} unreachable，try next:`, String(e).slice(0, 80))
           }
         }
         console.warn('[tts] 所有 sidecar 都失败，fallback macOS say')
       }
+      // sidecar 全失败 / macos_say / 旧 edge 类型 → 本机 say 兜底（仅 macOS；本地合成，不联网）
       if (process.platform === 'darwin') {
         return await macSayToWav(cleanText)
       }
-      return { ok: false, reason: 'no-tts-backend' }
+      return { ok: false, reason: lastSidecarError ?? 'no-tts-backend' }
     })
 
   handleInvoke(ttsListRvcVoices, async () => {
     const cfg = loadConfig()
+    if (cfg.tts_provider === 'openai_compat') {
+      return { ok: false, voices: [], reason: 'RVC 仅本地 sidecar 可用' }
+    }
     if (!cfg.tts_sidecar_url) return { ok: false, voices: [], reason: 'no-sidecar' }
     const urls = Array.isArray(cfg.tts_sidecar_url) ? cfg.tts_sidecar_url : [cfg.tts_sidecar_url]
     for (const u of urls) {
@@ -177,13 +270,63 @@ export function registerTtsIpc(): void {
 
   handleInvoke(ttsProbe, async () => {
     const cfg = loadConfig()
-    if (!cfg.tts_sidecar_url) return { ok: false, reason: 'no-url' }
+    if (!cfg.tts_sidecar_url) {
+      return {
+        ok: false,
+        reason:
+          cfg.tts_provider === 'openai_compat' ? 'no-url: TTS 端点未配置' : 'no-url',
+      }
+    }
     const urls = Array.isArray(cfg.tts_sidecar_url) ? cfg.tts_sidecar_url : [cfg.tts_sidecar_url]
+    const apiKey = resolveVoiceApiKey('tts', cfg.tts_api_key)
+
+    // v0.24：OpenAI 兼容 TTS 探测 —— 先公开 /health，再带（可选）Bearer 查 /v1/audio/voices 验证鉴权
+    if (cfg.tts_provider === 'openai_compat') {
+      let lastReason = 'all-backends-unreachable'
+      for (const u of urls) {
+        const guard = validateSidecarUrl(u)
+        if (!guard.ok) {
+          lastReason = guard.reason ?? 'invalid url'
+          continue
+        }
+        const root = voiceServiceRoot(u)
+        let engine = ''
+        try {
+          const hr = await fetch(`${root}/health`, { signal: AbortSignal.timeout(3000) })
+          if (hr.ok) {
+            const hj = (await hr.json().catch(() => ({}))) as { engine?: string; model?: string }
+            engine = [hj.engine, hj.model].filter((x) => typeof x === 'string' && x).join(' / ')
+          }
+        } catch {
+          /* /health 不可达时交给下面的鉴权探测给结论 */
+        }
+        try {
+          const r = await fetch(`${root}/v1/audio/voices`, {
+            headers: { ...voiceAuthHeaders(apiKey) },
+            signal: AbortSignal.timeout(5000),
+          })
+          if (r.ok) {
+            console.log(`[tts] probe ok ${u}${engine ? ` (${engine})` : ''}`)
+            return { ok: true, status: r.status, url: u }
+          }
+          const body = await r.text().catch(() => '')
+          const err = describeVoiceHttpError('tts', r.status, body, Boolean(apiKey))
+          lastReason = err.reason
+          console.warn(`[tts] probe ${u}: ${err.reason}`)
+          if (err.code === 'auth_required') return { ok: false, status: r.status, reason: err.reason }
+        } catch (e) {
+          lastReason = `TTS 端点不可达（${u}）: ${e instanceof Error ? e.message : String(e)}`
+        }
+      }
+      return { ok: false, reason: lastReason }
+    }
+
     for (const u of urls) {
       const guard = validateSidecarUrl(u)
       if (!guard.ok) continue
       try {
         const r = await fetch(`${u.replace(/\/+$/, '')}/healthz`, {
+          headers: { ...voiceAuthHeaders(apiKey) },
           signal: AbortSignal.timeout(3000),
         })
         if (r.ok) return { ok: true, status: r.status, url: u }
@@ -194,4 +337,3 @@ export function registerTtsIpc(): void {
     return { ok: false, reason: 'all-backends-unreachable' }
   })
 }
-

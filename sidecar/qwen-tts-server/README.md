@@ -61,8 +61,10 @@ curl -X POST http://127.0.0.1:5050/v1/audio/register-batch \
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `LUVU_TTS_BACKEND` | `edge_tts` | 默认 backend |
-| `LUVU_TTS_OPENAI_ENDPOINT` | `http://127.0.0.1:8080/v1/audio/speech` | `openai_compat` 转发端点 |
-| `LUVU_TTS_OPENAI_MODEL` | `tts-1` | `openai_compat` 模型名 |
+| `LUVU_TTS_OPENAI_ENDPOINT` | `http://127.0.0.1:8080/v1/audio/speech` | `openai_compat` 转发端点（如 VoiceStudio `http://<host>:3900/v1/audio/speech`） |
+| `LUVU_TTS_OPENAI_MODEL` | `tts-1` | `openai_compat` 模型名（VoiceStudio OmniVoice 用 `omnivoice`） |
+| `LUVU_TTS_OPENAI_API_KEY` | （空） | `openai_compat` 的 Bearer 密钥；默认空 = 不发送 Authorization（兼容读取 `LUVU_TTS_API_KEY`） |
+| `LUVU_TTS_OPENAI_VOICE` | （空） | `openai_compat` 强制覆盖 voice（如 VoiceStudio 的 `default`） |
 | `RVC_HOME` | `C:\\LUVU-rvc` | RVC 仓库根目录 |
 | `RVC_BASE_TTS` | `edge_tts` | RVC 流水线的底座 TTS（先生成中性 wav 再喂给 RVC） |
 | `RVC_DEVICE` | `cuda:0` if avail | RVC 推理设备 |

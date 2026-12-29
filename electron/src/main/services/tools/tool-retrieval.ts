@@ -90,7 +90,7 @@ export async function selectRelevantTools(query: string, k = 12): Promise<ToolDe
 
   try {
     await ensureEmbeddings(all)
-    const qv = await embedText(query)
+    const qv = await embedText(query, { query: true })
     const scored = all
       .map((t) => ({ t, score: cosineSim(qv, embedCache.get(t.name)?.vec ?? []) }))
       .filter((s) => s.score > 0)

@@ -59,7 +59,7 @@ async function autoDetect(): Promise<void> {
     const r = await window.api.llm.autoDetect({})
     detected.value = r.found
     if (r.found.length === 0) {
-      detectError.value = '未发现本机 LLM 服务。请确认 Ollama / LM Studio / vLLM 已启动'
+      detectError.value = '未发现本机 LLM 服务。请确认 Ollama / LM Studio / oMLX / vLLM 已启动'
     }
   } catch (e) {
     detectError.value = `自动检测失败：${String(e).slice(0, 80)}`
@@ -89,7 +89,7 @@ function applyDetected(item: DetectedItem, model?: string): void {
         {{ detecting ? '扫描中…' : '🔍 自动检测本机 LLM' }}
       </button>
       <span class="detect-hint">
-        扫常见端口（Ollama / LM Studio / vLLM / llama.cpp）
+        扫常见端口（Ollama / LM Studio / oMLX / vLLM / llama.cpp）
       </span>
     </div>
     <div v-if="detected.length > 0" class="detected-list" aria-live="polite">

@@ -158,6 +158,12 @@ export class OpenAiCompatProvider implements LlmProviderImpl {
       messages: normalized,
     }
 
+    // v0.24：oMLX + Qwen4 等支持 chat_template_kwargs 的本地服务可关闭思考
+    // （首字更快；记忆抽取/反思这类小 max_tokens 辅助调用也不会被思考过程吃光）
+    if (innerCfg.llm_disable_thinking === true) {
+      body.chat_template_kwargs = { enable_thinking: false }
+    }
+
     // v0.21 M7:tools 字段(OpenAI function-calling 格式)
     if (extra?.tools && extra.tools.length > 0) {
       body.tools = extra.tools.map((t) => toOpenAITool(t))

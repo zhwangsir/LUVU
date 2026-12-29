@@ -43,6 +43,16 @@ describe('loadConfig', () => {
     const cfg = loadConfig()
     expect(cfg.llm_provider).toBe('openai_compat')
     expect(cfg.llm_endpoint).toBe('')
+    expect(cfg.embedding_provider).toBe('openai_compat')
+    expect(cfg.embedding_endpoint).toBe('')
+    expect(cfg.llm_disable_thinking).toBe(false)
+    expect(cfg.tts_api_key).toBe('')
+    expect(cfg.tts_model).toBe('omnivoice')
+    expect(cfg.asr_provider).toBe('openai_compat')
+    expect(cfg.asr_model).toBe('qwen3-asr-1.7b')
+    expect(cfg.asr_language).toBe('zh')
+    expect(cfg.asr_api_key).toBe('')
+    expect(cfg.voice_barge_in).toBe(true)
     expect(cfg.openai_compat_merge_system).toBe(true)
     expect(cfg.chinese_llm_enhance).toBe(true)
     expect(cfg.history_retention_days).toBe(0)
@@ -57,6 +67,7 @@ describe('loadConfig', () => {
     expect(cfg.llm_endpoint).toBe('http://x:1234')
     expect(cfg.llm_model).toBe('qwen')
     expect(cfg.llm_provider).toBe('openai_compat') // default
+    expect(cfg.embedding_provider).toBe('openai_compat') // v0.24 default：老配置无需迁移
     expect(cfg.chinese_llm_enhance).toBe(true) // default
   })
 

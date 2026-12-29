@@ -11,6 +11,8 @@ import { ref } from 'vue'
 import { bus } from '../../infra/eventbus'
 import { useConfigStore } from '../../infra/stores/config'
 import { playWithLipsync, type LipsyncSession } from '../speech/lipsync'
+import { BargeInMonitor, requestVoiceListen } from '../voice/barge-in'
+import { useVoiceLatencyStore } from './voice-latency'
 import { parsePartialText } from '../../brain/parser'
 import type { EmotionId } from '@shared/types'
 
@@ -25,6 +27,64 @@ export const useSpeechStore = defineStore('speech', () => {
   let current: LipsyncSession | null = null
   /** 新 speak 来时旧的合成结果 / 播放都失效 — 在「重启 stream」时 bump */
   let speakToken = 0
+
+  // v0.24：TTS 失败（含远程 401/403 鉴权）toast 明确提示；同因 15s 内不重复刷屏
+  let lastTtsToastAt = 0
+  let lastTtsToastReason = ''
+  function notifyTtsFailure(reason: string): void {
+    const now = Date.now()
+    if (reason === lastTtsToastReason && now - lastTtsToastAt < 15_000) return
+    lastTtsToastAt = now
+    lastTtsToastReason = reason
+    bus.emit('ui:toast', {
+      kind: 'warn',
+      message: `语音合成失败：${reason}`.slice(0, 260),
+      ttl_ms: 9000,
+    })
+  }
+
+  const voiceLatency = useVoiceLatencyStore()
+  let bargeMonitor: BargeInMonitor | null = null
+  let playbackEndTimer: ReturnType<typeof setTimeout> | null = null
+
+  function stopBargeMonitor(): void {
+    bargeMonitor?.stop()
+    bargeMonitor = null
+  }
+
+  /**
+   * 第一版打断（barge-in）：播放期间旁路监听麦克风人声，不阻塞出声。
+   * 触发 → 立刻停播（bump speakToken 丢弃剩余句）→ 请求 InputBar 打开并自动转入聆听。
+   */
+  function startBargeMonitor(): void {
+    const cfg = useConfigStore()
+    if (!cfg.config || cfg.config.voice_barge_in === false) return
+    if ((cfg.config.asr_provider ?? 'openai_compat') === 'none') return
+    if (bargeMonitor?.isActive()) return
+    bargeMonitor = new BargeInMonitor((info) => {
+      console.log(
+        `[barge-in] speech detected during playback: rms=${info.rms.toFixed(3)} latency=${info.latencyMs}ms → stop playback & listen`,
+      )
+      bargeMonitor = null
+      stop('barge-in')
+      requestVoiceListen()
+      bus.emit('voice:barge-in', info)
+      bus.emit('voice:listen-requested', { reason: 'barge-in' })
+    })
+    void bargeMonitor.start()
+  }
+
+  /** 播报队列彻底空闲（流已结束 + 没有在播/排队）→ 记为整轮播完 */
+  function schedulePlaybackEnd(): void {
+    if (playbackEndTimer) clearTimeout(playbackEndTimer)
+    playbackEndTimer = setTimeout(() => {
+      playbackEndTimer = null
+      if (!speaking.value && current === null && !replyStreaming) {
+        stopBargeMonitor()
+        voiceLatency.onPlaybackEnd()
+      }
+    }, 30)
+  }
 
   // 流式状态
   let activeStream: string | null = null
@@ -43,6 +103,8 @@ export const useSpeechStore = defineStore('speech', () => {
   let playChain: Promise<void> = Promise.resolve()
   /** 当前 stream 是否已经流式播过任何一句（reply-end 决定是 flush 残余还是走 fallback 整段） */
   let streamHadSentence = false
+  /** 本轮流式回复是否尚未结束（决定播放队列空时能不能记为「整轮播完」） */
+  let replyStreaming = false
 
   function bootstrap(): void {
     bus.on('brain:emotion-changed', ({ emotion, intensity }) => {
@@ -64,7 +126,13 @@ export const useSpeechStore = defineStore('speech', () => {
         streamHadSentence = false
         // 新 stream bump token — 旧未完成的合成全部失效
         speakToken++
+        if (playbackEndTimer) {
+          clearTimeout(playbackEndTimer)
+          playbackEndTimer = null
+        }
+        stopBargeMonitor()
         if (current) {
+          voiceLatency.onInterrupted('new-stream')
           try {
             current.stop()
           } catch {
@@ -74,6 +142,7 @@ export const useSpeechStore = defineStore('speech', () => {
         }
         playChain = Promise.resolve()
       }
+      replyStreaming = true
       buffer += delta
 
       // 抽 clean text（去 thinking / JSON 包装）
@@ -119,6 +188,8 @@ export const useSpeechStore = defineStore('speech', () => {
         buffer = ''
         spokenUpTo = 0
         streamHadSentence = false
+        replyStreaming = false
+        schedulePlaybackEnd()
         return
       }
 
@@ -133,6 +204,10 @@ export const useSpeechStore = defineStore('speech', () => {
         // reviewer-MEDIUM:主动说话撞上正在播的流式对话 → 故意忽略(不打断)。
         // 留 warn 以便未来"主动说话又没声音"时能定位到是被这条吞了,而非 line-100 类 bug 复发。
         console.warn(`[speech] proactive speak dropped (stream active): "${full_text.slice(0, 30)}…"`)
+      }
+      if (activeStream === null) {
+        replyStreaming = false
+        schedulePlaybackEnd()
       }
     })
   }
@@ -178,6 +253,8 @@ export const useSpeechStore = defineStore('speech', () => {
       result = await synthPromise
     } catch (e) {
       lastError.value = String(e)
+      notifyTtsFailure(String(e))
+      voiceLatency.onTtsError(String(e))
       // UX R21 fix: 真实 emit service:status, 替代 ServiceStatusPill toast 文本推断
       bus.emit('service:status', {
         service: 'tts',
@@ -189,6 +266,8 @@ export const useSpeechStore = defineStore('speech', () => {
     if (myToken !== speakToken) return
     if (!result.ok || !result.audio_b64) {
       lastError.value = result.reason ?? 'tts-failed'
+      notifyTtsFailure(result.reason ?? 'tts-failed')
+      voiceLatency.onTtsError(result.reason ?? 'tts-failed')
       bus.emit('service:status', {
         service: 'tts',
         status: 'down',
@@ -204,20 +283,31 @@ export const useSpeechStore = defineStore('speech', () => {
         c.stop()
         current = null
       }
+      if (playbackEndTimer) {
+        clearTimeout(playbackEndTimer)
+        playbackEndTimer = null
+      }
       bus.emit('presence:tts-start', { audio_url: '', emotion: emotion as never })
+      // 第一版打断：与播报并行启动人声监测（不 await，避免拖慢出声）
+      startBargeMonitor()
       const session = await playWithLipsync(result.audio_b64, result.mime ?? 'audio/wav')
       if (myToken !== speakToken) {
         session.stop()
         return
       }
       current = session
+      voiceLatency.onPlaybackStart()
+      console.log('[speech] audio-start')
       await session.ended
+      console.log('[speech] audio-end')
     } catch (e) {
       lastError.value = String(e)
     } finally {
       if (myToken === speakToken) {
         speaking.value = false
         current = null
+        stopBargeMonitor()
+        schedulePlaybackEnd()
       }
     }
   }
@@ -236,25 +326,27 @@ export const useSpeechStore = defineStore('speech', () => {
 
   /** 直接接受完整文本 TTS — 给非流式调用用（比如 system toast、proactive plan） */
   async function speak(text: string, emotion: string): Promise<void> {
-    speakToken++
-    if (current) {
-      try {
-        current.stop()
-      } catch {
-        /* skip */
-      }
-      current = null
-    }
-    playChain = Promise.resolve()
+    stop('new-speak')
     await speakOne(text, emotion, speakToken)
   }
 
-  function stop(): void {
+  /** 停止播报；reason 记录到语音延迟（barge-in / user-interrupt / new-stream ...） */
+  function stop(reason = 'manual'): void {
+    if (playbackEndTimer) {
+      clearTimeout(playbackEndTimer)
+      playbackEndTimer = null
+    }
+    stopBargeMonitor()
+    if (speaking.value || current !== null) {
+      voiceLatency.onInterrupted(reason)
+      console.log(`[speech] playback stopped (${reason})`)
+    }
     speakToken++ // 任何待播都失效
     current?.stop()
     current = null
     playChain = Promise.resolve()
     speaking.value = false
+    replyStreaming = false
   }
 
   return { speaking, lastError, bootstrap, speak, stop }

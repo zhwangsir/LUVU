@@ -3,7 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useDialogStore } from '../../brain/stores/dialog'
 import { estimateTokens } from '../../brain/token-estimate'
 import { SttSession } from '../../presence/stt/web-speech'
+import { VoiceAsrSession } from '../../presence/stt/voice-asr'
+import { cancelVoiceListenRequest, consumeVoiceListenRequest } from '../../presence/voice/barge-in'
+import { useSpeechStore } from '../../presence/stores/speech'
+import { useVoiceLatencyStore } from '../../presence/stores/voice-latency'
 import { useCharacterStore } from '../stores/character'
+import { useConfigStore } from '../stores/config'
 import { CMD_KEY } from './useCmdKey'
 import { bus } from '../eventbus'
 
@@ -11,6 +16,9 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const dialog = useDialogStore()
 const character = useCharacterStore()
+const cfgStore = useConfigStore()
+const speechStore = useSpeechStore()
+const voiceLatency = useVoiceLatencyStore()
 const placeholderTip = computed<string>(() => {
   const name = character.active?.name?.trim()
   return name ? `想对 ${name} 说什么？  Enter 发送 · Esc 关闭` : '想说点什么？  Enter 发送 · Esc 关闭'
@@ -18,11 +26,24 @@ const placeholderTip = computed<string>(() => {
 const text = ref('')
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 
-// F: STT — Electron Chromium 原生支持 SpeechRecognition
-const sttSupported = ref(SttSession.isSupported())
+// v0.24: STT 按 asr_provider 分流 —— 默认 openai_compat（录音 → WAV → 主进程 → Qwen3-ASR）；
+// 只有显式选 web_speech 才用浏览器 Web Speech；openai_compat 失败绝不静默回退 Web Speech。
+const asrProvider = computed(() => cfgStore.config?.asr_provider ?? 'openai_compat')
+const sttSupported = computed<boolean>(() => {
+  if (asrProvider.value === 'none') return false
+  if (asrProvider.value === 'web_speech') return SttSession.isSupported()
+  return VoiceAsrSession.isSupported()
+})
+const sttUnsupportedHint = computed<string>(() => {
+  if (asrProvider.value === 'none') return '语音识别已关闭（设置→声音）'
+  if (asrProvider.value === 'web_speech') return '当前浏览器/Electron 不支持 Web Speech API'
+  return '当前环境不支持麦克风录音（需要 getUserMedia + Web Audio）'
+})
 const sttListening = ref(false)
+const sttTranscribing = ref(false)
 const sttError = ref('')
 let sttSession: SttSession | null = null
+let voiceSession: VoiceAsrSession | null = null
 
 /** R89: STT 错误码 → 中文友好提示 (静态 map, Vue setup 单脚本块限制下放在顶层) */
 const STT_ERROR_LABEL: Record<string, string> = {
@@ -32,14 +53,30 @@ const STT_ERROR_LABEL: Record<string, string> = {
   'audio-capture': '🎙 找不到可用麦克风',
   'language-not-supported': '🎙 当前语言不受支持',
   'bad-grammar': '🎙 语音识别配置错',
+  // getUserMedia 抛出的 DOMException.name（远程 ASR 录音路径）
+  'NotAllowedError': '🎙 请授权麦克风访问 (系统设置 → 隐私 → 麦克风)',
+  'NotFoundError': '🎙 找不到可用麦克风',
 }
 
-function toggleStt(): void {
-  if (!sttSupported.value) return
-  if (sttSession?.isActive()) {
-    sttSession.stop()
-    return
-  }
+function failStt(reason: string): void {
+  sttListening.value = false
+  sttTranscribing.value = false
+  sttError.value = reason
+  // 不能只藏在 placeholder 里 — toast 明确报错（鉴权/端点不可达等）
+  bus.emit('ui:toast', {
+    kind: 'warn',
+    message: `语音识别失败：${reason}`.slice(0, 260),
+    ttl_ms: 9000,
+  })
+}
+
+/** 手动点麦克风 / 打断转入聆听时：如果 LUVU 还在播报，先立刻停播（barge-in 的手动等价路径） */
+function stopSpeakingForMic(): void {
+  if (speechStore.speaking) speechStore.stop('user-interrupt')
+}
+
+function beginWebStt(): void {
+  if (sttSession?.isActive()) return
   sttError.value = ''
   sttSession = new SttSession({
     onStart: () => { sttListening.value = true },
@@ -55,13 +92,86 @@ function toggleStt(): void {
       if (err !== 'no-speech' && err !== 'aborted') {
         // R89: 常见 STT 错误友好化
         const friendly = STT_ERROR_LABEL[err] ?? `STT 错误: ${err}`
-        sttError.value = friendly
+        failStt(friendly)
       }
     },
     onEnd: () => { sttListening.value = false },
   }, { lang: 'zh-CN' })
   sttSession.start()
 }
+
+async function beginRemoteStt(): Promise<void> {
+  if (voiceSession?.isActive() || sttTranscribing.value) return
+  sttError.value = ''
+  sttTranscribing.value = false
+  stopSpeakingForMic()
+  voiceLatency.onRecordStart()
+  const lang = cfgStore.config?.asr_language
+  const session = new VoiceAsrSession({
+    onStart: () => { sttListening.value = true },
+    onStop: () => {
+      sttListening.value = false
+      sttTranscribing.value = true
+      voiceLatency.onRecordStop()
+    },
+    onFinal: (t) => {
+      sttTranscribing.value = false
+      voiceLatency.onAsrDone(t)
+      text.value = t
+      void submit()
+    },
+    onError: (reason) => {
+      voiceLatency.onAsrError(reason)
+      failStt(reason)
+    },
+    onEnd: () => {
+      sttListening.value = false
+      sttTranscribing.value = false
+    },
+  }, { ...(lang ? { language: lang } : {}) })
+  voiceSession = session
+  try {
+    await session.start()
+  } catch (e) {
+    // getUserMedia 拒绝麦克风权限等
+    const msg = e instanceof Error ? e.message : String(e)
+    const friendly = STT_ERROR_LABEL[msg] ?? `麦克风启动失败: ${msg}`
+    voiceLatency.onAsrError(friendly)
+    failStt(friendly)
+  }
+}
+
+async function toggleStt(): Promise<void> {
+  if (!sttSupported.value || sttTranscribing.value) return
+  if (asrProvider.value === 'web_speech') {
+    if (sttSession?.isActive()) {
+      sttSession.stop()
+      return
+    }
+    beginWebStt()
+    return
+  }
+  // openai_compat：点一次开始录音，再点一次结束并转写（最长 60s 自动结束）
+  if (voiceSession?.isActive()) {
+    await voiceSession.stop()
+    return
+  }
+  await beginRemoteStt()
+}
+
+/** 消费打断请求（App 刚打开 InputBar 时挂载后会走到这里；已打开时由事件触发）→ 自动开始聆听 */
+function consumeListenAndStart(): void {
+  if (!consumeVoiceListenRequest()) return
+  if (!sttSupported.value || asrProvider.value === 'none') return
+  if (voiceSession?.isActive() || sttTranscribing.value) return
+  if (asrProvider.value === 'web_speech') {
+    if (!sttSession?.isActive()) beginWebStt()
+    return
+  }
+  void beginRemoteStt()
+}
+
+bus.on('voice:listen-requested', consumeListenAndStart)
 
 async function submit(): Promise<void> {
   const v = text.value.trim()
@@ -195,10 +305,15 @@ function onKey(e: KeyboardEvent): void {
 onMounted(async () => {
   await nextTick()
   inputRef.value?.focus()
+  // barge-in 时 App 先打开 InputBar（此时事件已发过）→ 挂载后消费 pending 请求直接开始聆听
+  consumeListenAndStart()
 })
 
 onBeforeUnmount(() => {
+  bus.off('voice:listen-requested', consumeListenAndStart)
+  cancelVoiceListenRequest()
   sttSession?.abort()
+  voiceSession?.abort()
   if (dialog.replying) dialog.abort()
 })
 </script>
@@ -226,11 +341,13 @@ onBeforeUnmount(() => {
         ref="inputRef"
         v-model="text"
         :placeholder="
-          sttListening ? '正在听 ……'
+          sttListening ? (asrProvider === 'openai_compat' ? '正在听 …… 再点麦克风结束并识别' : '正在听 ……')
+          : sttTranscribing ? '正在识别 ……'
           : dialog.replying ? '主人正在等回应……'
           : sttError ? sttError
           : placeholderTip
         "
+        :title="sttError || undefined"
         :disabled="dialog.replying"
         rows="1"
         class="input"
@@ -241,14 +358,18 @@ onBeforeUnmount(() => {
         v-if="!dialog.replying"
         class="mic"
         :class="{ listening: sttListening, unsupported: !sttSupported }"
-        :disabled="!sttSupported"
+        :disabled="!sttSupported || sttTranscribing"
         :title="!sttSupported
-          ? '当前浏览器/Electron 不支持 Web Speech API'
-          : sttListening
-            ? '停止录音'
-            : '语音输入 (中文识别)'"
+          ? sttUnsupportedHint
+          : sttTranscribing
+            ? '正在识别…'
+            : sttListening
+              ? '停止录音并识别'
+              : asrProvider === 'openai_compat'
+                ? '语音输入（点击开始，再点结束 → 远程 ASR）'
+                : '语音输入 (中文识别)'"
         :aria-label="!sttSupported
-          ? '语音输入: 浏览器不支持'
+          ? '语音输入: 不可用'
           : sttListening
             ? '停止录音'
             : '语音输入'"

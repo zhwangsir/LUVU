@@ -34,6 +34,7 @@ import { useConfigStore } from './infra/stores/config'
 import { useDialogStore } from './brain/stores/dialog'
 import { exportTurnsToMarkdown } from './brain/dialog-export'
 import { useSpeechStore } from './presence/stores/speech'
+import { useVoiceLatencyStore } from './presence/stores/voice-latency'
 import { useApprovalStore } from './hands/approval-store'
 import { bus } from './infra/eventbus'
 
@@ -42,6 +43,7 @@ const dialog = useDialogStore()
 // R33: 主题模式初始化 (auto/light/dark) — composable 自管 DOM 写入
 const theme = useThemeMode()
 const speech = useSpeechStore()
+const voiceLatency = useVoiceLatencyStore()
 const approval = useApprovalStore()
 const character = useCharacterStore()
 
@@ -237,6 +239,7 @@ let offAttentionPlanFn: (() => void) | null = null
 let offTrayFn: (() => void) | null = null
 let offCharSwitchedFn: (() => void) | null = null
 let offOpenOnboardingFn: (() => void) | null = null
+let offVoiceListenFn: (() => void) | null = null
 const dragOver = ref(false)
 
 /** Plan 执行入口：从 Live2DStage 拿 renderer + container 引用 */
@@ -339,6 +342,7 @@ onMounted(async () => {
   await character.bootstrap()           // v0.14: 先 load character
   await dialog.bootstrap()
   speech.bootstrap()
+  voiceLatency.bootstrap()
   approval.bootstrap()
   dialog.injectGreeting()
   ready.value = true
@@ -363,6 +367,12 @@ onMounted(async () => {
   const openOnboardingHandler = (): void => { onboardingOpen.value = true }
   bus.on('ui:open-onboarding', openOnboardingHandler)
   offOpenOnboardingFn = () => bus.off('ui:open-onboarding', openOnboardingHandler)
+
+  // v0.24 第一版打断：播报中检测到人声 → speech store 已停播并请求聆听；这里负责把输入框打开
+  // （InputBar 挂载或已挂载时消费 voice:listen-requested，自动开始录音）
+  const voiceListenHandler = (): void => { inputOpen.value = true }
+  bus.on('voice:listen-requested', voiceListenHandler)
+  offVoiceListenFn = () => bus.off('voice:listen-requested', voiceListenHandler)
 
   // v0.13 首次启动引导：LLM 未配置就弹出
   if (!cfg.config?.llm_endpoint || !cfg.config?.llm_model) {
@@ -524,6 +534,7 @@ onBeforeUnmount(() => {
   offTrayFn?.()
   offCharSwitchedFn?.()
   offOpenOnboardingFn?.()
+  offVoiceListenFn?.()
   window.removeEventListener('keydown', onScaleKey)
   if (discoveryTimer) {
     clearTimeout(discoveryTimer)

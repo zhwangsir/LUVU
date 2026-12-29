@@ -88,6 +88,7 @@ export async function playWithLipsync(b64: string, mime: string): Promise<Lipsyn
 
   let stopped = false
   let raf = 0
+  let resolveEnded: (() => void) | null = null
 
   function loop(): void {
     if (stopped) return
@@ -111,6 +112,7 @@ export async function playWithLipsync(b64: string, mime: string): Promise<Lipsyn
   }
 
   const ended = new Promise<void>((resolve) => {
+    resolveEnded = resolve
     audio.addEventListener('ended', () => {
       cleanup()
       resolve()
@@ -126,8 +128,12 @@ export async function playWithLipsync(b64: string, mime: string): Promise<Lipsyn
 
   return {
     stop(): void {
+      if (stopped) return
       cleanup()
       audio.pause()
+      // v0.24：打断（barge-in）调 stop() 时 audio 'ended' 不会触发，必须主动 resolve，
+      // 否则 playSegment 永远悬在 await session.ended（旧代码的潜在泄漏）。
+      resolveEnded?.()
     },
     ended,
   }
