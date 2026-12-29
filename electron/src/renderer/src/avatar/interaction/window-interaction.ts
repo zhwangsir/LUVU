@@ -8,13 +8,13 @@
  *   - 左键长按立绘 → native 拖动；右键立绘 → emit 'avatar:contextmenu' 让 App 弹菜单
  */
 import type { AlphaSampler } from './alpha-hit'
-import type { Live2DRenderer } from '../render/live2d-renderer'
 import { bus } from '../../infra/eventbus'
 
 export interface InteractionOpts {
   container: HTMLElement
   sampler: AlphaSampler
-  renderer: Live2DRenderer
+  /** 舞台渲染器引用（v0.24：Live2D / VRM 两种舞台都可传入；窗口交互逻辑本身不读它） */
+  renderer: unknown
   /** 是否启用穿透切换（设置面板等模态打开时返回 false → 永远响应） */
   passthroughEnabled?: () => boolean
 }
@@ -131,6 +131,8 @@ export class WindowInteraction {
       if (el === document.body || el === document.documentElement) break
       if (el.tagName === 'CANVAS') break
       if (el.classList.contains('live2d-stage')) break
+      // v0.24: VRM 3D 舞台容器与 live2d-stage 同语义 —— 非 UI 区域，允许透明区穿透
+      if (el.classList.contains('vrm-stage')) break
       if (el.classList.contains('root')) break
       // 跳过 pointer-events:none 的透明层，继续向下找真正实质性的 UI
       if (window.getComputedStyle(el).pointerEvents === 'none') continue

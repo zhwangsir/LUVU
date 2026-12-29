@@ -4,7 +4,13 @@
  * 这个能力直接决定窗口何时穿透 / 何时响应。
  * 我们维护一张降采样的 alpha mask（默认 96x144），16ms 更新一次。
  */
-import type { Live2DRenderer } from '../render/live2d-renderer'
+/**
+ * v0.24: AlphaSampler 只依赖「带 app.renderer / app.view 的渲染器」这一结构契约。
+ * Live2DRenderer（PIXI Application）与 VRMRenderer（three WebGLRenderer）都满足。
+ */
+export interface AlphaSource {
+  readonly app: { readonly renderer: unknown; readonly view: unknown } | null | undefined
+}
 
 export interface AlphaSamplerOptions {
   sampleW?: number
@@ -29,7 +35,7 @@ export class AlphaSampler {
   private hasAnyOpaque = false
 
   constructor(
-    private renderer: Live2DRenderer,
+    private renderer: AlphaSource,
     opts: AlphaSamplerOptions = {},
   ) {
     this.sw = opts.sampleW ?? 96

@@ -70,6 +70,26 @@ describe('mergeSoulPartials', () => {
     expect(out.avatar.offset_y).toBe(DEFAULT_SOUL.avatar.offset_y)
   })
 
+  it('v0.24: avatar.type / vrm_model_path 保留；旧档案缺省为 live2d', () => {
+    const legacy = mergeSoulPartials({ identity: { avatar: { model_dir: 'Old-Live2D' } } })
+    expect(legacy.avatar.type).toBe('live2d')
+    expect(legacy.avatar.vrm_model_path).toBe('')
+
+    const vrm = mergeSoulPartials({
+      identity: {
+        avatar: { type: 'vrm', vrm_model_path: 'VRM1_Constraint_Twist_Sample.vrm' },
+      },
+    })
+    expect(vrm.avatar.type).toBe('vrm')
+    expect(vrm.avatar.vrm_model_path).toBe('VRM1_Constraint_Twist_Sample.vrm')
+    // 未指定 Live2D 字段仍保留默认（同一灵魂可随时切回 2D）
+    expect(vrm.avatar.model_dir).toBe(DEFAULT_SOUL.avatar.model_dir)
+
+    // 写错 type → 回退 live2d（行为不变）
+    const weird = mergeSoulPartials({ identity: { avatar: { type: 'cubism5' } } })
+    expect(weird.avatar.type).toBe('live2d')
+  })
+
   it('example_dialogues 数组应被注入', () => {
     const dialogues = [
       { user: '你好', assistant: { text: '主人~', emotion: 'happy', intensity: 0.8 } },

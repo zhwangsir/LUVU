@@ -31,6 +31,9 @@ Live2d-model-master/
 public/live2d/
 # 用户私人录音样本
 example_voice/
+# v0.24: VRM 3D 角色模型资产（第三方角色资产不入库；用户模型放 ~/.luvu/vrm-models/）
+*.vrm
+electron/e2e/.fixtures/
 
 # --- 备份残留 ---
 *.bak

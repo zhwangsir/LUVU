@@ -1,10 +1,13 @@
 /// <reference types="vite/client" />
 
 import type { LuvuApi } from '../shared/api'
+import type { VrmDebugHandle } from '../shared/vrm'
 
 declare global {
   interface Window {
     api: LuvuApi
+    /** v0.24: VRM 3D 舞台调试/验收句柄（VRMStage 挂载期间存在，只读状态 + 注入总线事件） */
+    __luvuVrm?: VrmDebugHandle
     /** Safari / 旧版 Chromium 的 AudioContext 前缀实现 */
     webkitAudioContext?: typeof AudioContext
   }

@@ -15,6 +15,17 @@ type Mutable = Record<string, unknown>
 
 /** 把 partial avatar 写回 identity.yaml — 必须与 loadSoul 用同一目录 */
 export function saveAvatar(avatar: Partial<SoulConfig['avatar']>): { ok: boolean; path: string; reason?: string } {
+  // v0.24: 形象类型白名单校验 —— 防止手滑/旧数据写入非法 type 让渲染层困惑
+  if (avatar.type !== undefined && avatar.type !== 'live2d' && avatar.type !== 'vrm') {
+    return {
+      ok: false,
+      path: '',
+      reason: `invalid avatar.type: ${String(avatar.type)}（只允许 live2d | vrm）`,
+    }
+  }
+  if (avatar.vrm_model_path !== undefined && typeof avatar.vrm_model_path !== 'string') {
+    return { ok: false, path: '', reason: 'invalid avatar.vrm_model_path: 必须是字符串' }
+  }
   const paths = getPaths()
   // v0.17 修复：loadSoul 优先读 active character 的 soul（characterSoulDir），
   // 之前 saveAvatar 总是写全局 ~/.luvu/soul/identity.yaml — 读写错位，模型切换永远不生效。

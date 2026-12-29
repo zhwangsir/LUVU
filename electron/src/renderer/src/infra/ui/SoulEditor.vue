@@ -18,7 +18,7 @@ const cfg = useConfigStore()
 
 type SoulFile = 'identity' | 'personality' | 'learned_traits' | 'core_memories'
 const tabs: Array<{ id: SoulFile; label: string; icon: string; hint: string }> = [
-  { id: 'identity', label: '身份', icon: '🪪', hint: '名字 / 称呼 / 立绘 / 生日' },
+  { id: 'identity', label: '身份', icon: '🪪', hint: '名字 / 称呼 / 形象 (avatar.type: live2d|vrm, vrm_model_path) / 生日' },
   { id: 'personality', label: '性格', icon: '💖', hint: '三层人格 / signature_lines / 反差' },
   { id: 'learned_traits', label: '习得', icon: '📓', hint: 'LLM 累积的观察 / 你的偏好' },
   { id: 'core_memories', label: '记忆', icon: '💎', hint: '关键事件 / 纪念日 / 共同回忆' },

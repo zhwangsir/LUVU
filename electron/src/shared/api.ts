@@ -27,6 +27,12 @@ import type { MotionEntry, MotionFilter, MotionVersion, SyncReport } from './mot
 import type { TriggerDecision, TriggerEvent, TriggerRule } from './trigger'
 import type { PerceptionConfig, PerceptionEvent, PerceptionEventType } from './perception'
 import type { AttentionConfig, AttentionSnapshot, BehaviorPlan } from './attention'
+import type {
+  VrmImportResultItem,
+  VrmModelInfo,
+  VrmPickResult,
+  VrmResolveResult,
+} from './vrm'
 
 export interface SystemPaths {
   projectRoot: string
@@ -324,6 +330,18 @@ export interface LuvuApi {
     readSoulFile(payload: { id: string; filename: string }): Promise<{ ok: boolean; content?: string; reason?: string }>
     writeSoulFile(payload: { id: string; filename: string; content: string }): Promise<{ ok: boolean; reason?: string }>
     onSwitched(cb: (character: Character) => void): () => void
+  }
+  vrm: {
+    /** 列出 ~/.luvu/vrm-models/ 下的 .vrm 模型 */
+    list(): Promise<VrmModelInfo[]>
+    /** 解析灵魂档案里的 VRM 模型路径；缺模型时返回明确中文原因（不白屏） */
+    resolve(modelPath: string): Promise<VrmResolveResult>
+    /** 系统文件对话框选择 .vrm 文件并复制进模型库 */
+    pick(): Promise<VrmPickResult>
+    /** 批量导入 .vrm 文件（拖拽进窗口用） */
+    importPaths(paths: string[]): Promise<VrmImportResultItem[]>
+    /** 打开 VRM 模型库目录 */
+    revealDir(): Promise<string>
   }
   soul: {
     load(): Promise<{ config: SoulConfig; sources: string[] }>

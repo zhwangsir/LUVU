@@ -31,6 +31,10 @@ SOFTWARE.
 - **Cubism 4 Web 运行时**：`live2dcubismcore.min.js` 来自 Live2D 官方，
   本仓库使用 CDN 引用，未直接分发。
 
+- **3D 运行时**：`three`（MIT, © three.js authors）与 `@pixiv/three-vrm`（MIT, © pixiv Inc.）作为 npm 依赖引入，未修改其许可声明。
+
+- **VRM 模型**：本仓库不包含任何第三方 VRM 角色模型（`*.vrm` 已被 .gitignore 排除）。用户模型放 `~/.luvu/vrm-models/` 自行管理；开发期验证所用 three-vrm 仓库示例模型（© pixiv Inc.，随 three-vrm MIT 仓库提供）仅本地下载、不提交入库。
+
 - **声音样本**：用户私人录音，`example_voice/` 不入仓。
 
 - **Hu Tao（胡桃）**：《原神》角色，© miHoYo / HoYoverse。

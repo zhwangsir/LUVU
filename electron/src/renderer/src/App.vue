@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import Live2DStage from './avatar/components/Live2DStage.vue'
+// v0.24: VRM 3D 舞台按需异步加载（three + three-vrm 不打进首屏 chunk；Live2D 用户启动零额外开销）
+const VRMStage = defineAsyncComponent(() => import('./avatar/components/VRMStage.vue'))
 import DialogBubble from './infra/ui/DialogBubble.vue'
 import DynamicIsland from './infra/ui/DynamicIsland.vue'
 import InputBar from './infra/ui/InputBar.vue'
@@ -29,7 +31,7 @@ import SceneBackground from './infra/ui/SceneBackground.vue'
 // v0.21：EmotionParticles（情绪浮动 emoji 粒子）已移除 —— 时不时冒出、无实际用途、干扰屏幕
 import StickerOverlay from './avatar/components/StickerOverlay.vue'
 import { useCharacterStore } from './infra/stores/character'
-import { iconChat, iconGear, iconMinus, iconUser, iconX } from './infra/ui/icons'
+import { iconChat, iconCube, iconGear, iconMinus, iconUser, iconX } from './infra/ui/icons'
 import { useConfigStore } from './infra/stores/config'
 import { useDialogStore } from './brain/stores/dialog'
 import { exportTurnsToMarkdown } from './brain/dialog-export'
@@ -37,6 +39,8 @@ import { useSpeechStore } from './presence/stores/speech'
 import { useVoiceLatencyStore } from './presence/stores/voice-latency'
 import { useApprovalStore } from './hands/approval-store'
 import { bus } from './infra/eventbus'
+import { soulAvatarType, type AvatarType } from '@shared/avatar'
+import { switchAvatarType } from './avatar/avatar-mode'
 
 const cfg = useConfigStore()
 const dialog = useDialogStore()
@@ -47,9 +51,12 @@ const voiceLatency = useVoiceLatencyStore()
 const approval = useApprovalStore()
 const character = useCharacterStore()
 
+// v0.24: 当前灵魂的形象类型（缺省 live2d → 走原 Live2DStage 路径；vrm → 走 VRMStage）
+const avatarMode = computed<AvatarType>(() => soulAvatarType(cfg.soul?.avatar))
+
 const ready = ref(false)
 const settingsOpen = ref(false)
-const settingsInitialTab = ref<'llm' | 'avatar' | 'scene' | 'tts' | 'rvc' | 'soul' | 'mcp' | undefined>(undefined)
+const settingsInitialTab = ref<'llm' | 'avatar' | 'scene' | 'tts' | 'rvc' | 'soul' | 'mcp' | 'more' | undefined>(undefined)
 const keyboardHelpOpen = ref(false)
 const spotlightOpen = ref(false)
 const creatorStudioOpen = ref(false)
@@ -89,6 +96,11 @@ const passthroughEnabled = computed(
 const menuItems = computed<MenuItem[]>(() => [
   { id: 'chat', label: inputOpen.value ? '隐藏输入框' : '打开对话', icon: iconChat, shortcut: 'Space' },
   { id: 'pick-character', label: `切换角色${character.active ? ` · ${character.active.name}` : ''}`, icon: iconUser },
+  {
+    id: 'toggle-avatar-mode',
+    label: avatarMode.value === 'vrm' ? '切到 2D 形象 (Live2D)' : '切到 3D 形象 (VRM)',
+    icon: iconCube,
+  },
   { id: 'settings', label: '设置', icon: iconGear },
   { id: 'sep-end', label: '', separator: true },
   { id: 'minimize', label: '收起', icon: iconMinus },
@@ -168,6 +180,36 @@ async function onMenuSelect(id: string): Promise<void> {
     case 'pick-character':
       characterPickerOpen.value = true
       break
+    case 'toggle-avatar-mode': {
+      // v0.24: 同一灵魂在 2D Live2D / 3D VRM 形象间切换（只改 identity.yaml avatar.type）
+      const next: AvatarType = avatarMode.value === 'vrm' ? 'live2d' : 'vrm'
+      const ok = await switchAvatarType(next)
+      if (!ok) {
+        bus.emit('ui:toast', { kind: 'error', message: '切换形象失败，请查看日志', ttl_ms: 4000 })
+        break
+      }
+      if (next === 'vrm' && !(cfg.soul?.avatar.vrm_model_path ?? '').trim()) {
+        bus.emit('ui:toast', {
+          kind: 'info',
+          message: '已切到 3D 舞台，但还没有选择 VRM 模型',
+          ttl_ms: 7000,
+          action: {
+            label: '去设置选模型',
+            do: () => {
+              settingsInitialTab.value = 'avatar'
+              settingsOpen.value = true
+            },
+          },
+        })
+      } else {
+        bus.emit('ui:toast', {
+          kind: 'success',
+          message: next === 'vrm' ? '已切换到 3D 形象 (VRM)' : '已切换到 2D 形象 (Live2D)',
+          ttl_ms: 2500,
+        })
+      }
+      break
+    }
     case 'soul-editor':
       soulEditorOpen.value = true
       break
@@ -240,6 +282,7 @@ let offTrayFn: (() => void) | null = null
 let offCharSwitchedFn: (() => void) | null = null
 let offOpenOnboardingFn: (() => void) | null = null
 let offVoiceListenFn: (() => void) | null = null
+let offOpenSettingsFn: (() => void) | null = null
 const dragOver = ref(false)
 
 /** Plan 执行入口：从 Live2DStage 拿 renderer + container 引用 */
@@ -285,6 +328,28 @@ async function onDrop(e: DragEvent): Promise<void> {
       message: '拖入的文件没有路径信息；请用「设置 → 从目录安装」或「下载安装」按钮',
       ttl_ms: 6000,
     })
+    return
+  }
+  // v0.24: 拖入 .vrm → 导入 VRM 模型库（设置 → 立绘 → 3D 形象 可选；不进仓库）
+  const vrms = paths.filter((p) => /\.vrm$/i.test(p))
+  if (vrms.length > 0 && vrms.length === paths.length) {
+    const results = await window.api.vrm.importPaths(vrms)
+    const okVrm = results.filter((r) => r.ok)
+    const failVrm = results.filter((r) => !r.ok)
+    if (okVrm.length > 0) {
+      bus.emit('ui:toast', {
+        kind: 'success',
+        message: `已导入 ${okVrm.length} 个 VRM 模型：${okVrm.map((r) => r.file_name).filter(Boolean).join('，')}（设置 → 立绘 → 3D 形象 选择）`,
+        ttl_ms: 7000,
+      })
+    }
+    if (failVrm.length > 0) {
+      bus.emit('ui:toast', {
+        kind: 'error',
+        message: `${failVrm.length} 个 VRM 导入失败：${failVrm.map((r) => r.reason).slice(0, 2).join('；')}`,
+        ttl_ms: 8000,
+      })
+    }
     return
   }
   // R34: 按扩展名分流 — yaml/png 给针对性引导，其他走默认 Live2D 安装
@@ -373,6 +438,16 @@ onMounted(async () => {
   const voiceListenHandler = (): void => { inputOpen.value = true }
   bus.on('voice:listen-requested', voiceListenHandler)
   offVoiceListenFn = () => bus.off('voice:listen-requested', voiceListenHandler)
+
+  // v0.24: VRM 缺模型卡片「去设置选模型」→ 定向打开 设置 → 立绘
+  const openSettingsHandler = (p: {
+    tab?: 'llm' | 'avatar' | 'scene' | 'tts' | 'rvc' | 'soul' | 'mcp' | 'more' | undefined
+  }): void => {
+    if (p?.tab) settingsInitialTab.value = p.tab
+    settingsOpen.value = true
+  }
+  bus.on('ui:open-settings', openSettingsHandler)
+  offOpenSettingsFn = () => bus.off('ui:open-settings', openSettingsHandler)
 
   // v0.13 首次启动引导：LLM 未配置就弹出
   if (!cfg.config?.llm_endpoint || !cfg.config?.llm_model) {
@@ -535,6 +610,7 @@ onBeforeUnmount(() => {
   offCharSwitchedFn?.()
   offOpenOnboardingFn?.()
   offVoiceListenFn?.()
+  offOpenSettingsFn?.()
   window.removeEventListener('keydown', onScaleKey)
   if (discoveryTimer) {
     clearTimeout(discoveryTimer)
@@ -552,7 +628,8 @@ onBeforeUnmount(() => {
       @drop="onDrop"
     >
       <SceneBackground v-if="ready" />
-      <Live2DStage v-if="ready" :passthrough-enabled="passthroughEnabled" />
+      <Live2DStage v-if="ready && avatarMode === 'live2d'" :passthrough-enabled="passthroughEnabled" />
+      <VRMStage v-else-if="ready && avatarMode === 'vrm'" :passthrough-enabled="passthroughEnabled" />
       <!-- v0.17：桌面减法 — 移除 CharacterStatusBar 和 ControlDock
            功能全部迁到右键菜单（menuItems）+ 系统状态栏 Tray (P3)。
            桌面只保留：背景 / Live2D 立绘 / 情绪粒子 / 对话气泡 / 贴纸 / 输入框 -->
@@ -639,8 +716,8 @@ onBeforeUnmount(() => {
         <div v-if="dragOver" class="drop-overlay">
           <div class="drop-card">
             <div class="drop-icon">📦</div>
-            <div class="drop-title">松开安装 Live2D 模型</div>
-            <div class="drop-sub">支持 .zip 或解压后的模型目录</div>
+            <div class="drop-title">松开安装 Live2D / VRM 模型</div>
+            <div class="drop-sub">支持 .zip、解压后的模型目录，或 .vrm 文件（导入 VRM 模型库）</div>
           </div>
         </div>
       </transition>
