@@ -22,7 +22,8 @@ vi.mock('electron', () => mockElectronModule(ctx.userDataDir))
 // 才能避免污染用户真实数据
 vi.mock('./paths', () => ({ getPaths: () => mockPaths(ctx.userDataDir) }))
 
-const { loadConfig, saveConfig } = await import('./config-store')
+const { loadConfig, saveConfig, DEFAULT_COMFYUI_ENDPOINT, DEFAULT_COMFYUI_VIDEO_ENDPOINT } =
+  await import('./config-store')
 
 afterAll(() => ctx.cleanup())
 
@@ -56,6 +57,9 @@ describe('loadConfig', () => {
     expect(cfg.openai_compat_merge_system).toBe(true)
     expect(cfg.chinese_llm_enhance).toBe(true)
     expect(cfg.history_retention_days).toBe(0)
+    // v0.26：默认出图 / 出片端点开箱可用（内网 LB 图像池 / 视频池）
+    expect(cfg.comfyui_endpoint).toBe(DEFAULT_COMFYUI_ENDPOINT)
+    expect(cfg.comfyui_video_endpoint).toBe(DEFAULT_COMFYUI_VIDEO_ENDPOINT)
   })
 
   it('部分字段 partial → DEFAULT 兜底剩余字段', () => {
@@ -69,6 +73,13 @@ describe('loadConfig', () => {
     expect(cfg.llm_provider).toBe('openai_compat') // default
     expect(cfg.embedding_provider).toBe('openai_compat') // v0.24 default：老配置无需迁移
     expect(cfg.chinese_llm_enhance).toBe(true) // default
+  })
+
+  it('comfyui 端点可被用户覆盖；未覆盖的走默认池', () => {
+    writeFileSync(configPath(), JSON.stringify({ comfyui_endpoint: 'http://127.0.0.1:8188' }))
+    const cfg = loadConfig()
+    expect(cfg.comfyui_endpoint).toBe('http://127.0.0.1:8188')
+    expect(cfg.comfyui_video_endpoint).toBe(DEFAULT_COMFYUI_VIDEO_ENDPOINT)
   })
 
   it('损坏 JSON → 返回 DEFAULT (不 crash)', () => {

@@ -57,6 +57,9 @@ export class ComfyError extends Error {
   }
 }
 
+/** 下载重试次数（网络类失败；HTTP 状态码错误不重试） */
+const DOWNLOAD_ATTEMPTS = 3
+
 export class ComfyClient {
   readonly clientId: string
   readonly endpoint: string
@@ -103,6 +106,14 @@ export class ComfyClient {
     }
   }
 
+  /** 最近一次 submit 的 prompt_id —— 取消时只打断自己的任务用 */
+  private lastPromptId: string | null = null
+
+  /** 最近一次提交的任务 id（未提交过 = null） */
+  get lastPrompt(): string | null {
+    return this.lastPromptId
+  }
+
   /** 提交 workflow JSON，返回 prompt_id */
   async submit(prompt: unknown): Promise<SubmitResult> {
     const res = await this.fetch('/prompt', {
@@ -116,6 +127,7 @@ export class ComfyClient {
     }
     const json = (await res.json()) as { prompt_id?: string; number?: number; node_errors?: Record<string, unknown> }
     if (!json.prompt_id) throw new ComfyError(`/prompt 返回缺 prompt_id: ${JSON.stringify(json)}`)
+    this.lastPromptId = json.prompt_id
     return {
       promptId: json.prompt_id,
       number: json.number ?? 0,
@@ -133,9 +145,87 @@ export class ComfyClient {
     return entry as Record<string, unknown>
   }
 
-  /** 中断当前任务 */
-  async interrupt(): Promise<void> {
-    await this.fetch('/interrupt', { method: 'POST' })
+  /**
+   * 查某个 prompt 现在处于哪一档。
+   *   LB：粘性 /queue/{pid}（running / pending / absent / unknown）
+   *   直连 ComfyUI：没有该端点 → 回落 /queue 自己翻 queue_running / queue_pending
+   */
+  async promptState(promptId: string): Promise<'running' | 'pending' | 'absent' | 'unknown'> {
+    try {
+      const res = await this.fetch(`/queue/${encodeURIComponent(promptId)}`, { method: 'GET' })
+      const text = await safeText(res)
+      let json: { state?: unknown } | null = null
+      try {
+        json = JSON.parse(text) as { state?: unknown }
+      } catch {
+        json = null
+      }
+      if (json && typeof json.state === 'string') {
+        const s = json.state
+        return s === 'running' || s === 'pending' || s === 'absent' ? s : 'unknown'
+      }
+    } catch {
+      /* 落到 /queue 兜底 */
+    }
+    try {
+      const res = await this.fetch('/queue', { method: 'GET' })
+      if (!res.ok) return 'unknown'
+      const json = (await res.json()) as {
+        queue_running?: unknown[]
+        queue_pending?: unknown[]
+      }
+      const has = (arr: unknown[] | undefined): boolean =>
+        (arr ?? []).some((e) => Array.isArray(e) && e[1] === promptId)
+      if (has(json.queue_running)) return 'running'
+      if (has(json.queue_pending)) return 'pending'
+      return 'absent'
+    } catch {
+      return 'unknown'
+    }
+  }
+
+  /**
+   * 取消**自己**的任务，绝不做无条件 interrupt。
+   *
+   * /interrupt 在 ComfyUI 上是后端全局的（会打断该实例当前正在跑的任何一个任务，不管是谁的），
+   * 而端点可能是多人共用的。所以先确认这个 prompt 确实在跑/在排队：
+   *   running → POST /interrupt {prompt_id}；pending → POST /queue {delete:[prompt_id]}；
+   *   查不到 → 一个中断请求都不发，返回原因。
+   */
+  async cancelPrompt(
+    promptId?: string,
+  ): Promise<{ ok: boolean; state: string; reason?: string }> {
+    const pid = promptId ?? this.lastPromptId
+    if (!pid) return { ok: false, state: 'unknown', reason: '没有可取消的任务（还没提交过）' }
+    const state = await this.promptState(pid)
+    if (state === 'running') {
+      const res = await this.fetch('/interrupt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt_id: pid }),
+      })
+      const text = await safeText(res)
+      if (!res.ok) return { ok: false, state, reason: `中断被拒绝 HTTP ${res.status}: ${text}` }
+      return { ok: true, state }
+    }
+    if (state === 'pending') {
+      const res = await this.fetch('/queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delete: [pid] }),
+      })
+      const text = await safeText(res)
+      if (!res.ok) return { ok: false, state, reason: `移出队列被拒绝 HTTP ${res.status}: ${text}` }
+      return { ok: true, state }
+    }
+    return {
+      ok: false,
+      state,
+      reason:
+        state === 'absent'
+          ? '任务已经结束'
+          : '无法确认任务状态，未发送中断（避免误伤同端点上的其它任务）',
+    }
   }
 
   /** 拼 /view URL（不发请求，给 renderer 用） */
@@ -187,13 +277,50 @@ export class ComfyClient {
     return (await res.json()) as Record<string, unknown>
   }
 
-  /** 下载图片到本地路径 */
+  /**
+   * 下载图片 / 视频到本地路径。
+   *
+   * 两个真机踩坑（2026-12-31，workstation 经 Tailscale 中继）：
+   *   1. 慢链路（~4KB/s）下大文件要几分钟 → 单独给长超时（≥15 分钟）
+   *   2. 超时必须覆盖**读 body 全过程**：只在 header 阶段计时的话，body 卡住会永远挂；
+   *      中途断链 undici 会抛裸的 `terminated`（真机实测 t2i 124.9s 时断过一次），
+   *      所以网络类失败做有限次重试；HTTP 错误（404 等）不重试。
+   */
   async downloadImage(filename: string, subfolder: string, type: string, destPath: string): Promise<void> {
     const url = `/view?${new URLSearchParams({ filename, subfolder, type }).toString()}`
-    const res = await this.fetch(url, { method: 'GET' })
-    if (!res.ok) throw new ComfyError(`/view 下载失败 HTTP ${res.status}`, undefined, res.status)
-    const buf = Buffer.from(await res.arrayBuffer())
-    await writeFile(destPath, buf)
+    const timeoutMs = Math.max(this.timeoutMs, 15 * 60_000)
+    let lastErr: unknown
+    for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt++) {
+      let release: (() => void) | null = null
+      try {
+        const got = await this.fetchWithBody(url, { method: 'GET' }, timeoutMs)
+        release = got.release
+        if (!got.res.ok) {
+          throw new ComfyError(`/view 下载失败 HTTP ${got.res.status}`, undefined, got.res.status)
+        }
+        const buf = Buffer.from(await got.res.arrayBuffer())
+        await writeFile(destPath, buf)
+        return
+      } catch (e) {
+        // HTTP 状态码错误是确定性的（文件不存在等）→ 不重试
+        if (e instanceof ComfyError && e.status !== undefined) throw e
+        lastErr = e
+        // endpoint 切换导致的 instance abort 不重试
+        if (this.aborter.signal.aborted) throw e
+        if (attempt < DOWNLOAD_ATTEMPTS) {
+          console.warn(
+            `[comfy-client] download retry ${attempt}/${DOWNLOAD_ATTEMPTS}: ${filename} — ${e instanceof Error ? e.message : String(e)}`,
+          )
+          await sleep(500 * attempt)
+        }
+      } finally {
+        release?.()
+      }
+    }
+    throw new ComfyError(
+      `下载失败（重试 ${DOWNLOAD_ATTEMPTS} 次）: ${filename} — ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+      lastErr,
+    )
   }
 
   /**
@@ -267,26 +394,42 @@ export class ComfyClient {
     throw new ComfyError(`生成超时 (${maxWait}ms) prompt_id=${promptId}`)
   }
 
-  private async fetch(path: string, init: RequestInit): Promise<Response> {
+  /**
+   * 发请求并把超时计时器**保留到 body 读完**（调用方用完必须 release()）。
+   * 普通 JSON 请求用 fetch()（header 到手就 release）；下载走这个，body 阶段也受超时保护。
+   */
+  private async fetchWithBody(
+    path: string,
+    init: RequestInit,
+    timeoutMs?: number,
+  ): Promise<{ res: Response; release: () => void }> {
+    const effectiveTimeout = timeoutMs ?? this.timeoutMs
     const timeoutCtl = new AbortController()
-    const timer = setTimeout(() => timeoutCtl.abort(), this.timeoutMs)
+    const timer = setTimeout(() => timeoutCtl.abort(), effectiveTimeout)
     // v0.21 Round C:链 instance aborter,任一 abort 都触发
     // AbortSignal.any 是 Node 20.3+/Chromium 116+,Electron 33 支持
     const combined = AbortSignal.any([timeoutCtl.signal, this.aborter.signal])
+    const release = (): void => clearTimeout(timer)
     try {
-      return await fetch(`${this.endpoint}${path}`, { ...init, signal: combined })
+      const res = await fetch(`${this.endpoint}${path}`, { ...init, signal: combined })
+      return { res, release }
     } catch (e) {
+      release()
       if ((e as Error).name === 'AbortError') {
         // 区分 instance abort vs 单次超时
         if (this.aborter.signal.aborted) {
           throw new ComfyError(`请求被中断 (client 废弃): ${path}`, e)
         }
-        throw new ComfyError(`请求超时 ${this.timeoutMs}ms: ${path}`, e)
+        throw new ComfyError(`请求超时 ${effectiveTimeout}ms: ${path}`, e)
       }
       throw new ComfyError(`fetch 失败: ${path} — ${(e as Error).message}`, e)
-    } finally {
-      clearTimeout(timer)
     }
+  }
+
+  private async fetch(path: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
+    const { res, release } = await this.fetchWithBody(path, init, timeoutMs)
+    release()
+    return res
   }
 }
 
@@ -352,25 +495,45 @@ async function safeText(res: Response): Promise<string> {
  */
 import { loadConfig } from '../config-store'
 
-let sharedClient: ComfyClient | null = null
-export function getSharedComfyClient(): ComfyClient {
-  const cfg = loadConfig()
-  const endpoint = cfg.comfyui_endpoint?.trim()
+/** 端点用途：image = 出图（图像池）；video = 出片（视频池，未单独配则回落到图像端点） */
+export type ComfyEndpointKind = 'image' | 'video'
+
+let sharedImageClient: ComfyClient | null = null
+let sharedVideoClient: ComfyClient | null = null
+
+/** 解析某用途实际该用哪个 endpoint（video 未单独配置时回落 image） */
+export function resolveComfyEndpoint(
+  cfg: { comfyui_endpoint?: string; comfyui_video_endpoint?: string },
+  kind: ComfyEndpointKind = 'image',
+): string {
+  const image = cfg.comfyui_endpoint?.trim()
+  const video = cfg.comfyui_video_endpoint?.trim()
+  const endpoint = kind === 'video' ? video || image : image
   if (!endpoint) {
     throw new ComfyError('ComfyUI endpoint 未配置（Settings → ComfyUI endpoint）')
   }
-  if (!sharedClient || sharedClient.endpoint !== endpoint) {
+  return endpoint
+}
+
+export function getSharedComfyClient(kind: ComfyEndpointKind = 'image'): ComfyClient {
+  const endpoint = resolveComfyEndpoint(loadConfig(), kind)
+  const current = kind === 'video' ? sharedVideoClient : sharedImageClient
+  if (!current || current.endpoint !== endpoint) {
     // v0.21 Round C:endpoint 切换时,旧 client 所有 in-flight 请求立即取消
     // 避免旧请求完成后把结果写入跟新 endpoint 不对齐的文件目录/state
-    if (sharedClient) {
-      sharedClient.abortAll(`endpoint changed: ${sharedClient.endpoint} → ${endpoint}`)
+    if (current) {
+      current.abortAll(`endpoint changed: ${current.endpoint} → ${endpoint}`)
     }
-    sharedClient = new ComfyClient({ endpoint })
+    const next = new ComfyClient({ endpoint })
+    if (kind === 'video') sharedVideoClient = next
+    else sharedImageClient = next
+    return next
   }
-  return sharedClient
+  return current
 }
 
 /** test 用:reset 单例 cache(方便单测隔离) */
 export function _resetSharedComfyClientForTest(): void {
-  sharedClient = null
+  sharedImageClient = null
+  sharedVideoClient = null
 }

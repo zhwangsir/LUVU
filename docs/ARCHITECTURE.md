@@ -10,7 +10,7 @@
 - **四大支柱**：
   1. **灵魂可换 Soul-Swap**：多角色 CRUD、4 个 yaml、v0.1→v2.0 迁移、auto-learner、字段级 diff 审计、character pack、跨灵魂情感联动、多灵魂同框（M8）。
   2. **真控计算机 Embodiment**：Planner / LLM tool → nut-js 鼠键 + vision grounding + agent loop + 审批/信任模式 + Cmd+Shift+Esc 全局熔断。
-  3. **创造 Creative**：ComfyUI t2i / i2i / i2v（真机跑通）、t2v（格式已修，执行需 ComfyUI 登录 Comfy 账号）、桌面贴纸浮窗、MotionFactory 生成 motion3.json、Office 文档生成。
+  3. **创造 Creative**：ComfyUI t2i / i2i / t2v / i2v（全部本地真机跑通；t2v 走本地 MiniMax H3 导演台节点，不调用云端付费 API）、桌面贴纸浮窗、MotionFactory 生成 motion3.json、Office 文档生成。
   4. **主体性 Agency**：PerceptionBus 5 sensor → AttentionScheduler → BehaviorPlanner → 9 种 BehaviorAction → renderer PlanExecutor。
 - **非目标（明确不做）**：在线遥测/用户统计；强制云端 LLM（必须可全本地）；商业化角色市场；直播/公开表演；Cubism 2 兼容；强 NSFW 绑定（病娇 ≠ NSFW）；完全自主取代主人决策。
 - **设计原则**：可换灵魂（新字段先问属于容器还是灵魂）；本地优先（默认无网络，联网 opt-in）；主人可中断；可解释（日志/toast/历史）；真存在（不为流量/商业）。
@@ -86,7 +86,7 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 ## 7. 创造能力
 
-- **ComfyUI**（`services/comfyui/client.ts` + `workflows.ts`，`comfyui:*` IPC）：t2i / i2i / 贴纸 / 背景 / i2v（wan2.2-i2v-rapid-aio + euler_ancestral，2026-10-09 真机跑通）/ t2v（Wan2TextToVideoApi，格式已修，需 ComfyUI 实例登录 Comfy 账号；本地推理 t2v workflow 待做）。视频展示 UI 未做。
+- **ComfyUI**（`services/comfyui/client.ts` + `workflows.ts` + `preflight.ts`，`comfyui:*` IPC）：默认端点 `comfyui_endpoint`（图像池）/ `comfyui_video_endpoint`（视频池，未配回落图像端点），默认模型开箱可跑；t2i / i2i / 贴纸 / 背景（默认分件式 Qwen-Image 2.1，cfg=1）/ t2v（本地 MiniMax H3 导演台，2026-12-30 真机跑通）/ i2v（wan2.2-i2v-rapid-aio + euler_ancestral，2026-10-09 真机跑通）。提交前 preflight 校验节点类与权重文件，缺失就明确报错，不静默换模型、不回退云端付费 API。视频展示 UI 未做。
 - **MotionFactory**：`services/motion-factory/` 5 策略生成 motion3.json（bootstrap / direct-llm / ensemble / plan-refine / template-based）、parameter-introspector、parser、scorer（`description_match` 仍固定 0.7 占位）、validator、writer；`resources/motion-library/` 16 个 yaml 预设；UI 面板 `MotionFactoryPanel.vue`（v0.23 起接入 设置→更多 / 托盘 / onMenuSelect）。
 - **Office**：docx / pptx / xlsx 生成 + illustration。
 
@@ -107,7 +107,7 @@ Python TTS Sidecar (FastAPI, 端口 5050) | ComfyUI (用户自部署, 8188) | LL
 
 ## 10. 数据目录与配置
 
-- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens/llm_disable_thinking、embedding_provider/endpoint/model、tts_provider/tts_sidecar_url/tts_model/tts_voice/tts_api_key、asr_provider/asr_endpoint/asr_model/asr_language/asr_api_key/voice_barge_in、RVC 参数、comfyui_endpoint、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。语音密钥默认留空（不发送 Authorization），可回退环境变量 `LUVU_TTS_API_KEY` / `LUVU_ASR_API_KEY`。默认 `llm_provider='openai_compat'`、`embedding_provider='openai_compat'`，endpoint/model 留空等用户配置；`llm_disable_thinking=true` 时 openai_compat 请求附带 `chat_template_kwargs: { enable_thinking: false }`（oMLX + Qwen4 实测生效）。
+- `~/.luvu/config.json`：RuntimeConfig（LLM provider/endpoint/model/api_key/max_tokens/llm_disable_thinking、embedding_provider/endpoint/model、tts_provider/tts_sidecar_url/tts_model/tts_voice/tts_api_key、asr_provider/asr_endpoint/asr_model/asr_language/asr_api_key/voice_barge_in、RVC 参数、comfyui_endpoint / comfyui_video_endpoint（默认内网 LB 图像池 / 视频池）、vision_*、history_retention_days、agent_trust_mode、agent_confirm_dangerous、tool_retrieval_enabled 等）。语音密钥默认留空（不发送 Authorization），可回退环境变量 `LUVU_TTS_API_KEY` / `LUVU_ASR_API_KEY`。默认 `llm_provider='openai_compat'`、`embedding_provider='openai_compat'`，endpoint/model 留空等用户配置；`llm_disable_thinking=true` 时 openai_compat 请求附带 `chat_template_kwargs: { enable_thinking: false }`（oMLX + Qwen4 实测生效）。
 - `~/.luvu/chars/<id>/`：`character.json`、`soul/*.yaml`、`memory.db`、`history.sqlite`、`preferences.json` 等。
 - `~/.luvu/history.sqlite`（无 active character 时兜底）、`stickers/`、`logs/main.log`（10MB 轮转 + 敏感字段 redact）、`voice_clones/`、`cosyvoice-repo/`、`models-tts/`、`install.log`、`window-state.json`。
 - 设置面板可改配置并支持导出/导入配置（SettingsPanel 底部「更多」相关入口）。

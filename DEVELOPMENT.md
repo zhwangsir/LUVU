@@ -51,7 +51,7 @@ LUVU 相对 DRT-BOT 的差异化扩展：
 - MCP 外部工具：手写 stdio JSON-RPC client
 - MotionFactory：LLM 生成 motion + parameter-introspector + scorer + validator + writer
 - CharacterEval：questions / runner / scorer 评估闭环
-- ComfyUI：t2i / i2i / i2v（i2v 2026-10-09 真机端到端跑通）；t2v（Wan2TextToVideoApi 格式已修，执行需 ComfyUI 实例登录账号）
+- ComfyUI：t2i / i2i / t2v / i2v 全部本地真机跑通（默认端点 + 默认模型开箱可用；t2v = 本地 MiniMax H3 导演台节点，2026-12-30 起不再用云端 Wan2 API 节点）
 - TTS sidecar：CosyVoice2-0.5B / F5 TTS / edge-tts / RVC 47 voice + mood-aware prosody
 - character-pack zip 导入导出 + soul-loader v0.1→v2.0 迁移 + 字段级 diff NDJSON audit log
 - 24h soul-learner 自动从 topic_imprints 写回 learned_traits.yaml
@@ -373,7 +373,7 @@ LUVU 主体为 Electron 桌面应用，**对外接口以 IPC channel 形式存�
 - **v0.22.0 = 第一个 GitHub Release**（此前从未 release）
 - **v0.23 开发中（未发版 / 未打 tag）**：记忆与 RAG 真落地（真 embedding + 旧记忆重嵌入 + LLM 抽取 + 每日反思定时器/入口 + 跨灵魂真 embedding）；OpenAI-compat tool_calls 严格序列；`docs/` 新四份文档 + 文档校正；`MotionFactoryPanel` 接线（设置→更多 / 托盘 / onMenuSelect）；设置面板新增 Embedding 配置
 - **多灵魂同框已收口（0.22）**：Q2 多实例同框（N=1 逐字等价）+ Q3 active 视觉强调（computeVisualState：非 active 缩小/变暗/降饱和）+ A1 active 热切换正确性（Stage watch 清 activeRenderer，instance 换模型后 re-emit ready 重连 WindowInteraction）。**剩余 deferred**：非 active 的 hit-test 路由（first-hit-wins）——点击非 active 灵魂交互，v0.22 不做（已有 picker 切换入口）
-- **t2v（文生视频）**：Wan2TextToVideoApi 的 COMFY_DYNAMICCOMBO_V3 格式已修（v1 payload 用「combo 选中 key + `model.*` 点号嵌套子键」；seed 钳制 INT32）——单测锁定。真机 2026-10-09 实证：格式通过校验并执行，**但 API 节点要求 ComfyUI 实例登录 Comfy 账号**（ workstation :8188 未登录，报 Unauthorized）。用户自配 endpoint 登录后即可用；本地推理 t2v 工作流留后续
+- **t2v（文生视频）已本地化（2026-12-30）**：改用本地 MiniMax H3 导演台节点（UNETLoader + CLIPLoader(minimax) + 视频/音频 VAELoader → MiniMaxH3Director → CreateVideo → SaveVideo mp4/h264），**不再有任何 *Api 云端付费节点，也不做静默回退**。两个真机坑：`timeline_data` 必须是 v5 + `editMode=segment` + `segments[0].prompt`（空串 / v4 的 `global.prompt` 都被节点忽略，出片与提示词无关）；seed 必须钳到 INT32。旧 Wan2TextToVideoApi 方案（需登录 Comfy 账号）已删除
 - **i2v（图生视频）真机端到端跑通（2026-10-09，workstation :8188 / RTX PRO 6000 Blackwell）**：CheckpointLoaderSimple(wan2.2-i2v-rapid-aio) + WanImageToVideo + KSampler(euler_ancestral) + SaveAnimatedWEBP 出片。⚠️ **采样器默认已锁 euler_ancestral**：uni_pc 走 cusolver 在 Blackwell(sm_120)+新 torch 栈必崩（CUSOLVER_STATUS_INTERNAL_ERROR，显存充足仍崩，三次复现），勿改回
 - **dialog 路径 LLM「我画给你看」已集成（v0.21 起；v0.23 校正旧文案）**：`tools/builtin.ts` 注册 `creative_generate_sticker`，dialog tool loop 对 anthropic / openai_compat 均开启；v0.23 起 OpenAI-compat 回流 tool_results 带真实 name/arguments，严格校验端点也能通过
 - **灵魂自己改自己未做**：M9 自主进化未实现

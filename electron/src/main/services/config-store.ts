@@ -6,6 +6,15 @@ import { join } from 'node:path'
 import type { RuntimeConfig } from '@shared/types'
 import { getPaths } from './paths'
 
+/**
+ * 默认 ComfyUI 端点（内网 LB）：
+ *   图像池 / 视频池 —— 能力路由（只挑「节点类 + 权重」全满足的后端）、
+ *   /interrupt 只打断自己的 prompt（不会误伤同机其它项目在跑的任务）、缺能力时诚实 503。
+ * 用户可在 ~/.luvu/config.json 里覆盖（comfyui_endpoint / comfyui_video_endpoint）。
+ */
+export const DEFAULT_COMFYUI_ENDPOINT = 'http://workstation:28390'
+export const DEFAULT_COMFYUI_VIDEO_ENDPOINT = 'http://workstation:28391'
+
 const DEFAULT: RuntimeConfig = {
   llm_provider: 'openai_compat',
   // 默认留空 — 首次启动时引导用户填本地 ollama / LM Studio / vLLM endpoint
@@ -84,6 +93,9 @@ const DEFAULT: RuntimeConfig = {
   agent_confirm_dangerous: true,
   // v0.21：工具按需检索默认开 —— 工具膨胀时每轮只发相关工具给 LLM，选得更准更省 token
   tool_retrieval_enabled: true,
+  // v0.26：出图 / 出片默认端点（见上方常量注释）——默认配置下开箱可用，不再要求先手工配 endpoint
+  comfyui_endpoint: DEFAULT_COMFYUI_ENDPOINT,
+  comfyui_video_endpoint: DEFAULT_COMFYUI_VIDEO_ENDPOINT,
 }
 
 function configPath(): string {

@@ -7,7 +7,8 @@
 import { basename, join } from 'node:path'
 import { homedir } from 'node:os'
 import { getSharedComfyClient } from '../comfyui/client'
-import { buildImageWorkflow, DEFAULT_CHECKPOINT } from '../comfyui/workflows'
+import { assertWorkflowRunnable } from '../comfyui/preflight'
+import { buildImageWorkflow, DEFAULT_IMAGE_MODEL } from '../comfyui/workflows'
 import { loadConfig } from '../config-store'
 import { ensureDir } from '../paths'
 import type { PptxSpec } from './pptx-generator'
@@ -24,11 +25,13 @@ export async function generateIllustration(prompt: string, index: number): Promi
     const client = getSharedComfyClient()
     const wf = buildImageWorkflow({
       prompt,
-      checkpoint: DEFAULT_CHECKPOINT,
+      checkpoint: DEFAULT_IMAGE_MODEL,
       width: 1024,
       height: 768,
       filenamePrefix: `luvu_ppt_${index}`,
     })
+    // 先预检：模型 / 节点不在端点上就立刻失败（带可用清单），不白等 5 分钟轮询
+    await assertWorkflowRunnable(client, wf)
     const r = await client.generate(wf, {})
     const img = r.images[0]
     if (!img) return null
