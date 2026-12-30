@@ -86,6 +86,8 @@ export interface VrmDebugState {
   proceduralPose: boolean
   /** 骨骼可用情况（缺骨骼的极简 VRM 也能退回仅表情+整体呼吸，不崩） */
   hasHeadBone: boolean
+  /** v0.25: SpringBone 关节数（vrm.springBoneManager.springBones.size；null = 模型没有 spring bone） */
+  springBone: { count: number } | null
 }
 
 /** 渲染层挂在 window.__luvuVrm 上的调试句柄（VRMStage 挂载时安装，卸载时移除） */

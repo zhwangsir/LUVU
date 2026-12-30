@@ -111,14 +111,24 @@ onMounted(async () => {
     // ts-reviewer HIGH: 防 race — 动态 import 的 Promise resolve 时 renderer 可能已被
     // onBeforeUnmount 置 null。把 renderer 闭包成 snapshot 并显式 guard
     const snapshot = renderer
-    if (snapshot && intensity > 0.3) {
-      void import('../render/expression-matcher').then(({ matchExpression }) => {
-        if (!snapshot || snapshot !== renderer) return // 组件已卸载或 renderer 已重建
-        const available = snapshot.listExpressions()
-        const matched = matchExpression(emotion, available)
-        if (matched) snapshot.setExpression(matched)
-      })
-    }
+    if (!snapshot) return
+    void import('../render/expression-matcher').then(({ matchExpression }) => {
+      if (!snapshot || snapshot !== renderer) return // 组件已卸载或 renderer 已重建
+      const available = snapshot.listExpressions()
+      // 表情文件优先（模型自带 .exp3.json）：intensity > 0.3 才切，避免微调闪烁（行为不变）
+      const matched = intensity > 0.3 ? matchExpression(emotion, available) : null
+      if (matched) {
+        // 命中表情文件 → 清掉参数级增量，避免两套机制叠加
+        snapshot.clearParamEmotion()
+        snapshot.setExpression(matched)
+        return
+      }
+      // v0.25: 模型没有任何表情文件（Live2D 官方样例 Hiyori / Haru / Kei 都是 0 个 .exp3.json）
+      // → 走参数级情绪（param-emotion），让情绪也能在脸上看得到。
+      // 有表情文件的模型保持原行为（不叠加参数级，避免与表情文件抢同一批参数）；
+      // intensity ≤ 0.1 时 strength=0 → 增量归零，自动淡出。
+      if (available.length === 0) snapshot.setParamEmotion(emotion, intensity)
+    })
   }
   bus.on('brain:emotion-changed', emotionHandler)
 

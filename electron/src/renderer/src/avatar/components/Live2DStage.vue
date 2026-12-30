@@ -18,7 +18,8 @@
  * 容器 class 必须保留 `live2d-stage` — window-interaction.ts isOverUiElement()
  * 靠它判定"非 UI 区"放行穿透(见该文件 line 130)。
  */
-import { onBeforeUnmount, ref, watch, computed } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch, computed } from 'vue'
+import type { Live2dDebugHandle } from '@shared/live2d'
 import type { Live2DRenderer } from '../render/live2d-renderer'
 import type { AlphaSampler } from '../interaction/alpha-hit'
 import type { BehaviorPlan } from '@shared/attention'
@@ -127,11 +128,35 @@ watch(
   },
 )
 
+// v0.25: 调试/验收句柄（只读状态 + 走总线注入测试事件），Live2DStage 卸载时移除。
+// 与 VRMStage 的 window.__luvuVrm 同构：口型参数解析结果、参数级情绪增量、实际写进模型的
+// 参数读数都能在这里读回（DevTools / e2e 验收用）。
+let debugHandle: Live2dDebugHandle | null = null
+onMounted(() => {
+  if (typeof window === 'undefined') return
+  debugHandle = {
+    getState: () => activeRenderer?.getDebugState() ?? null,
+    emit: (event, payload) => {
+      bus.emit(event as never, payload as never)
+    },
+    playMotionGroup: (group) => activeRenderer?.playMotionGroup(group) ?? false,
+    setParamEmotion: (emotion, intensity) => {
+      activeRenderer?.setParamEmotion(emotion, intensity)
+    },
+    listExpressions: () => activeRenderer?.listExpressions() ?? [],
+  }
+  window.__luvuLive2d = debugHandle
+})
+
 onBeforeUnmount(() => {
   bus.off('attention:execute-plan', onExecutePlan)
   interaction?.destroy()
   interaction = null
   activeRenderer = null
+  if (debugHandle && typeof window !== 'undefined' && window.__luvuLive2d === debugHandle) {
+    delete window.__luvuLive2d
+  }
+  debugHandle = null
 })
 </script>
 

@@ -14,16 +14,41 @@
 /** Mood → 多组候选英文/中文/编号别名，按优先级排序 */
 const EMOTION_ALIASES: Record<string, string[]> = {
   happy: ['happy', 'smile', '微笑', '高兴', '开心', '笑', 'joy', 'glad', 'F01'],
-  sad: ['sad', 'cry', '难过', '伤心', '哭', 'sorrow', 'F02'],
-  angry: ['angry', '生气', '愤怒', '怒', 'mad', 'rage', 'F03'],
+  // v0.25: 补 crying（大肥鱼等模型的表情文件名）
+  sad: ['sad', 'cry', 'crying', '难过', '伤心', '哭', 'sorrow', 'F02'],
+  // v0.25: 补 anger（语义表情名 anger → LUVU 的 angry）
+  angry: ['angry', 'anger', '生气', '愤怒', '怒', 'mad', 'rage', 'F03'],
   shy: ['shy', 'blush', '害羞', '羞涩', '脸红', '红', 'embarrassed', 'F04'],
-  surprise: ['surprise', '惊讶', '震惊', 'wow', 'shock', 'F05'],
-  tease: ['tease', 'wink', '挑逗', '调皮', '俏皮', '坏', 'mischief', 'F06'],
+  surprise: ['surprise', 'surprised', '惊讶', '震惊', 'wow', 'shock', 'F05'],
+  // v0.25: 补 smug（语义表情名 smug → LUVU 的 tease）
+  tease: ['tease', 'smug', 'wink', '挑逗', '调皮', '俏皮', '坏', 'mischief', 'F06'],
   sleepy: ['sleepy', 'sleep', '困', '困倦', '睡', 'yawn', 'F07'],
   anxious: ['anxious', '焦虑', '紧张', 'nervous', 'worry', 'F08'],
   missing: ['missing', 'lonely', '想念', '寂寞', 'longing', 'sad', 'F02'], // 复用 sad 兜底
   calm: ['calm', 'neutral', '平静', '默认', 'default', 'normal', 'F00'],
   neutral: ['neutral', 'calm', '默认', 'default', 'normal', 'F00'],
+}
+
+/**
+ * v0.25: 情绪名本身的别名（LLM / 外部来源可能给 anger / smug / crying 这类近义名）。
+ * 只归一化已知的近义名；未注册的 emotion 仍按原字符串当 alias 试匹配（保持原行为）。
+ */
+const EMOTION_KEY_ALIASES: Record<string, string> = {
+  anger: 'angry',
+  mad: 'angry',
+  rage: 'angry',
+  smug: 'tease',
+  crying: 'sad',
+  cry: 'sad',
+  sorrow: 'sad',
+  joy: 'happy',
+  glad: 'happy',
+  surprised: 'surprise',
+  shock: 'surprise',
+  blush: 'shy',
+  embarrassed: 'shy',
+  nervous: 'anxious',
+  lonely: 'missing',
 }
 
 /**
@@ -40,7 +65,9 @@ export function matchExpression(
   available: string[],
 ): string | null {
   if (!emotion || available.length === 0) return null
-  const aliases = EMOTION_ALIASES[emotion.toLowerCase()] ?? [emotion]
+  const raw = emotion.toLowerCase()
+  const key = EMOTION_KEY_ALIASES[raw] ?? raw
+  const aliases = EMOTION_ALIASES[key] ?? [emotion]
 
   // 1. 精确匹配（忽略大小写 + 去后缀）
   for (const alias of aliases) {

@@ -8,12 +8,34 @@
  *   - 加载 .model3.json
  *   - 视线跟随 → 调用 `model.focus(x, y)`，SDK 自动更新 Param 链路
  *   - 自动眨眼：用 SDK 默认 EyeBlink，但把间隔调慢到 4~7s（避免之前的过频）
- *   - 嘴型同步：每帧 setParameterValueById('ParamMouthOpenY', value)
+ *   - 嘴型同步（v0.25 泛化）：参数 Id 不再写死 —— 优先 model3.json 的 LipSync 组 Id，
+ *     回退 `ParamMouthOpenY`，并兼容全大写 `PARAM_MOUTH_OPEN_Y`（Haru）
+ *   - 参数级情绪（v0.25）：模型没有对应 .exp3.json 表情文件时，用一组 Cubism 标准参数增量
+ *     把情绪体现在脸上（不改角色设计、不改模型文件）
+ *
+ * v0.25 写入时点：挂在 SDK 的 `beforeModelUpdate` 事件上（motion / 表情 / 眨眼 / 物理 / 姿势
+ * 之后、顶点计算之前）。这样 ① 同帧生效（原来写在 ticker LOW 优先级 = 渲染之后，要等下一帧，
+ * 且会被 motion 覆盖）；② SDK 随后 `loadParameters()` 还原基线，Add 叠加不会跨帧累积。
+ * 拿不到事件接口时退回原来的 ticker 写入（只保留口型，不做参数级情绪）。
  */
 import * as PIXI from 'pixi.js'
 import { Live2DModel } from 'pixi-live2d-display/cubism4'
-import type { ExtLive2DModel } from './live2d-types'
+import type { Live2dDebugState } from '@shared/live2d'
+import type { ExtLive2DModel, Live2DCoreModel, Live2DInternalModel } from './live2d-types'
 import { bindCubismContext } from './cubism-multi-context'
+import {
+  buildParamIdIndex,
+  lookupParamId,
+  resolveLipSyncParams,
+  type LipSyncParamResolution,
+} from './live2d-param-resolver'
+import {
+  emotionStrength,
+  resolveParamEmotion,
+  scaleParamEmotion,
+  type ParamEmotionDelta,
+  type ParamEmotionKey,
+} from './param-emotion'
 
 Live2DModel.registerTicker(PIXI.Ticker)
 
@@ -30,6 +52,9 @@ export interface ModelOptions {
   offsetY?: number
 }
 
+/** 情绪增量平滑速度（1/s）：越大越快，10 ≈ 0.3s 收敛 */
+const EMOTION_SMOOTH_SPEED = 10
+
 export class Live2DRenderer {
   readonly app: PIXI.Application
   model: Live2DModel | null = null
@@ -41,6 +66,28 @@ export class Live2DRenderer {
   private destroyed = false
   /** 自增加载序号，用于在并发加载时识别「最新一次请求」，丢弃过期结果 */
   private loadSeq = 0
+
+  // —— v0.25: 口型参数解析 + 参数级情绪 ——
+  private lipParams: LipSyncParamResolution = resolveLipSyncParams({})
+  /** 归一化名 → 真实参数 Id（模型参数表；空 = 拿不到） */
+  private paramIndex = new Map<string, string>()
+  /** 模型真实存在的参数 Id 集合（调试读数只读这些，避免污染 SDK 的「不存在参数」表） */
+  private actualParamIds = new Set<string>()
+  private boundInternal: Live2DInternalModel | null = null
+  private hookInstalled = false
+  private frameCount = 0
+  private lastFrameMs = 0
+  private paramEmotionRaw: string | null = null
+  private paramEmotionKey: ParamEmotionKey | null = null
+  private paramEmotionIntensity = 0
+  private paramEmotionStrength = 0
+  private paramEmotionDeltas: ParamEmotionDelta[] = []
+  /** 真实参数 Id → 目标增量 */
+  private paramEmotionTarget = new Map<string, number>()
+  /** 真实参数 Id → 平滑后的当前增量 */
+  private paramEmotionCurrent = new Map<string, number>()
+  /** 最近一帧写入后的参数读数（调试 / e2e 验收） */
+  private appliedSample: Record<string, number> = {}
 
   constructor(opts: RendererOptions) {
     this.app = new PIXI.Application({
@@ -56,7 +103,7 @@ export class Live2DRenderer {
       // 默认 false 时 swap buffer 后 readPixels 全是透明，导致鼠标命中判定永远失败
       preserveDrawingBuffer: true,
     })
-    // 让我们的参数覆盖（嘴型）在 model.update 之后跑：用 LOW 优先级
+    // 兜底路径：拿不到 beforeModelUpdate 事件时才用（口型写在 model.update 之后）
     this.app.ticker.add(this.tick, this, PIXI.UPDATE_PRIORITY.LOW)
     // Q2 多实例修复:渲染前把 Cubism shader 单例切到本 app 的 context
     // (根因见 cubism-multi-context.ts 头注释;不修则只有最后加载的实例有像素)
@@ -112,6 +159,9 @@ export class Live2DRenderer {
     this.app.stage.addChild(model)
     console.log(`[live2d] LOAD seq=${mySeq} step=stage-added`)
 
+    // v0.25: 解析口型参数 + 挂参数写入时点
+    this.bindModel(model)
+
     model.anchor.set(0.5, 0.5)
     // v0.21 全屏画板：默认按屏高比例给合理大小（不再 fill 满全屏），
     // opts.scale/offsetX/offsetY 是该角色持久化的相对系数 + 画布内偏移
@@ -131,6 +181,247 @@ export class Live2DRenderer {
     // v0.8.2: 启动 idle motion — pixi-live2d-display 不自动播放 idle group，
     // 必须显式 motion()。扫描 motion groups 选第一个非空 group 触发循环。
     this.startIdleMotion()
+  }
+
+  // ======================= v0.25: 参数绑定 / 口型 / 参数级情绪 =======================
+
+  /** 绑定新模型：解析口型参数 + 订阅 beforeModelUpdate */
+  private bindModel(model: Live2DModel): void {
+    this.unbindModel()
+    const internal = (model as ExtLive2DModel).internalModel
+    if (!internal) return
+
+    const parameterIds = listCoreParameterIds(internal.coreModel)
+    this.actualParamIds = new Set(parameterIds)
+    this.paramIndex = buildParamIdIndex(parameterIds)
+    this.lipParams = resolveLipSyncParams({
+      groups: internal.settings?.json?.Groups,
+      parameterIds,
+    })
+    // 换模型后当前增量清零（参数 Id 可能对不上），目标按新参数表重算
+    this.paramEmotionCurrent.clear()
+    this.rebuildEmotionTarget()
+
+    if (typeof internal.on === 'function') {
+      try {
+        internal.on('beforeModelUpdate', this.onBeforeModelUpdate)
+        this.boundInternal = internal
+        this.hookInstalled = true
+      } catch (e) {
+        this.hookInstalled = false
+        console.warn('[live2d] subscribe beforeModelUpdate failed', e)
+      }
+    }
+    if (!this.hookInstalled) {
+      console.warn(
+        '[live2d] internalModel 无 beforeModelUpdate 事件 → 口型退回 ticker 写入；参数级情绪不可用',
+      )
+    }
+    console.log(
+      `[live2d] params: mouthOpen=${this.lipParams.mouthOpenId} (${this.lipParams.mouthOpenSource}) ` +
+        `mouthForm=${this.lipParams.mouthFormId} (${this.lipParams.mouthFormSource}) ` +
+        `params=${parameterIds.length} hook=${this.hookInstalled}`,
+    )
+  }
+
+  private unbindModel(): void {
+    if (this.boundInternal && typeof this.boundInternal.off === 'function') {
+      try {
+        this.boundInternal.off('beforeModelUpdate', this.onBeforeModelUpdate)
+      } catch {
+        /* ignore */
+      }
+    }
+    this.boundInternal = null
+    this.hookInstalled = false
+  }
+
+  /** SDK 每帧在顶点计算前触发 —— 口型与参数级情绪都写在这里 */
+  private onBeforeModelUpdate = (): void => {
+    this.applyParamFrame()
+  }
+
+  /**
+   * 情绪 → 参数级表情（模型没有对应 .exp3.json 表情文件时用）。
+   * 传 null / 未知情绪 / neutral → 目标增量归零（淡出）。
+   */
+  setParamEmotion(emotion: string | null | undefined, intensity: number): void {
+    const resolved = resolveParamEmotion(emotion)
+    const strength = resolved ? emotionStrength(intensity) : 0
+    this.paramEmotionRaw = emotion ?? null
+    this.paramEmotionKey = resolved?.key ?? null
+    this.paramEmotionIntensity = Number.isFinite(intensity) ? intensity : 0
+    this.paramEmotionStrength = strength
+    this.paramEmotionDeltas = resolved ? scaleParamEmotion(resolved.deltas, strength) : []
+    this.rebuildEmotionTarget()
+  }
+
+  /** 清掉参数级情绪（改用表情文件时调用，避免两套叠加） */
+  clearParamEmotion(): void {
+    this.setParamEmotion(null, 0)
+  }
+
+  /** 按当前参数表把标准参数名映射成真实 Id（模型没有的参数直接跳过，不写） */
+  private rebuildEmotionTarget(): void {
+    const target = new Map<string, number>()
+    const hasIndex = this.paramIndex.size > 0
+    for (const d of this.paramEmotionDeltas) {
+      const actual = hasIndex ? lookupParamId(this.paramIndex, d.param) : d.param
+      if (!actual) continue
+      target.set(actual, (target.get(actual) ?? 0) + d.value)
+    }
+    this.paramEmotionTarget = target
+  }
+
+  /** 清掉当前 exp3 表情（改用参数级情绪时调用） */
+  resetExpression(): boolean {
+    try {
+      const em = (this.model as ExtLive2DModel | null)?.internalModel?.motionManager?.expressionManager
+      if (em && typeof em.resetExpression === 'function') {
+        em.resetExpression()
+        return true
+      }
+    } catch (e) {
+      console.warn('[live2d] resetExpression failed', e)
+    }
+    return false
+  }
+
+  /** 当前解析出的口型参数（设置页 / e2e 核对用） */
+  getLipSyncParams(): LipSyncParamResolution {
+    return { ...this.lipParams, vowelIds: { ...this.lipParams.vowelIds } }
+  }
+
+  /** 每帧：平滑情绪增量 → 写口型 → 叠加情绪参数 → 记录调试读数 */
+  private applyParamFrame(): void {
+    if (this.destroyed || !this.model) return
+    const internal = (this.model as ExtLive2DModel).internalModel
+    if (this.boundInternal && internal !== this.boundInternal) return
+    const cm = internal?.coreModel
+    if (!cm || typeof cm.setParameterValueById !== 'function') return
+
+    const now = performance.now()
+    const dt =
+      this.lastFrameMs > 0 ? Math.min(0.1, Math.max(0, (now - this.lastFrameMs) / 1000)) : 1 / 60
+    this.lastFrameMs = now
+    this.frameCount++
+
+    // 1) 情绪增量平滑（指数趋近目标：切换 / 淡出都不跳变）
+    const k = 1 - Math.exp(-dt * EMOTION_SMOOTH_SPEED)
+    const current = this.paramEmotionCurrent
+    for (const [id, target] of this.paramEmotionTarget) {
+      const cur = current.get(id) ?? 0
+      let next = cur + (target - cur) * k
+      if (Math.abs(next - target) < 0.002) next = target
+      current.set(id, next)
+    }
+    for (const id of [...current.keys()]) {
+      if (this.paramEmotionTarget.has(id)) continue
+      const cur = current.get(id) ?? 0
+      const next = cur + (0 - cur) * k
+      if (Math.abs(next) < 0.002) current.delete(id)
+      else current.set(id, next)
+    }
+
+    // 2) 口型：说话时嘴部参数由口型接管（绝对写，赢过 motion / 表情）；
+    //    不说话时只在有情绪增量时 Add 叠加（把嘴型还给 motion / 表情）
+    const lip = this.lipParams
+    const v = this.vowelWeights
+    const vowelForm = clamp((v.I + v.E * 0.5) - (v.O + v.A * 0.3) - v.U * 0.4, -1, 1)
+    const speaking = this.lipsyncValue > 0.001
+    const mouthOpenDelta = current.get(lip.mouthOpenId) ?? 0
+    const mouthFormDelta = current.get(lip.mouthFormId) ?? 0
+    const canAdd = typeof cm.addParameterValueById === 'function'
+
+    if (speaking) {
+      cm.setParameterValueById(lip.mouthOpenId, clamp(this.lipsyncValue + mouthOpenDelta, 0, 1))
+      cm.setParameterValueById(lip.mouthFormId, clamp(vowelForm + mouthFormDelta, -1, 1))
+      // VRoid / 高级模型独立 AEIOU 参数（Cubism 4 标准模型通常没有，SDK 静默 ignore）
+      cm.setParameterValueById(lip.vowelIds.A, v.A)
+      cm.setParameterValueById(lip.vowelIds.E, v.E)
+      cm.setParameterValueById(lip.vowelIds.I, v.I)
+      cm.setParameterValueById(lip.vowelIds.O, v.O)
+      cm.setParameterValueById(lip.vowelIds.U, v.U)
+    } else if (canAdd) {
+      if (Math.abs(mouthOpenDelta) > 0.001) cm.addParameterValueById!(lip.mouthOpenId, mouthOpenDelta)
+      if (Math.abs(mouthFormDelta) > 0.001) cm.addParameterValueById!(lip.mouthFormId, mouthFormDelta)
+    }
+
+    // 3) 其余情绪参数 Add 叠加（SDK 随后 loadParameters() 还原基线 → 不跨帧累积）
+    if (canAdd) {
+      for (const [id, delta] of current) {
+        if (id === lip.mouthOpenId || id === lip.mouthFormId) continue
+        if (Math.abs(delta) < 0.001) continue
+        cm.addParameterValueById!(id, delta)
+      }
+    }
+
+    // 4) 调试读数：只读模型真实存在的参数
+    this.captureSample(cm)
+  }
+
+  private captureSample(cm: Live2DCoreModel): void {
+    if (typeof cm.getParameterValueById !== 'function') return
+    const ids = new Set<string>([this.lipParams.mouthOpenId, this.lipParams.mouthFormId])
+    for (const id of this.paramEmotionCurrent.keys()) ids.add(id)
+    const sample: Record<string, number> = {}
+    for (const id of ids) {
+      if (this.actualParamIds.size > 0 && !this.actualParamIds.has(id)) continue
+      try {
+        const val = cm.getParameterValueById(id)
+        if (Number.isFinite(val)) sample[id] = Math.round(val * 1000) / 1000
+      } catch {
+        /* ignore */
+      }
+    }
+    this.appliedSample = sample
+  }
+
+  /** 只读调试快照（DevTools / e2e 验收口型·情绪是否真的写进模型参数） */
+  getDebugState(): Live2dDebugState {
+    const dpr = window.devicePixelRatio || 1
+    return {
+      hasModel: this.model != null,
+      hookInstalled: this.hookInstalled,
+      frameCount: this.frameCount,
+      lipsync: Math.round(this.lipsyncValue * 1000) / 1000,
+      vowels: { ...this.vowelWeights },
+      lipParams: this.getLipSyncParams(),
+      paramCount: this.actualParamIds.size,
+      emotion: {
+        raw: this.paramEmotionRaw,
+        key: this.paramEmotionKey,
+        intensity: this.paramEmotionIntensity,
+        strength: Math.round(this.paramEmotionStrength * 1000) / 1000,
+        target: Object.fromEntries(this.paramEmotionTarget),
+        current: Object.fromEntries(this.paramEmotionCurrent),
+      },
+      sample: { ...this.appliedSample },
+      expressions: this.listExpressions(),
+      motionGroups: this.listMotionGroups(),
+      idleGroup: this.idleGroup,
+      motion: this.readMotionState(),
+      canvas: {
+        width: Math.round(this.app.renderer.width / dpr),
+        height: Math.round(this.app.renderer.height / dpr),
+      },
+      scaleHint: this.userScaleHint,
+      offset: { x: this.userOffsetX, y: this.userOffsetY },
+    }
+  }
+
+  private readMotionState(): Live2dDebugState['motion'] {
+    try {
+      const st = (this.model as ExtLive2DModel | null)?.internalModel?.motionManager?.state
+      if (!st) return null
+      return {
+        group: st.currentGroup ?? null,
+        index: typeof st.currentIndex === 'number' ? st.currentIndex : null,
+        priority: typeof st.currentPriority === 'number' ? st.currentPriority : null,
+      }
+    } catch {
+      return null
+    }
   }
 
   private idleGroup = ''
@@ -221,9 +512,9 @@ export class Live2DRenderer {
 
   /**
    * Phase 1 W3: wlipsync 输出的 AEIOU 元音权重 — 驱动嘴型形状不只是开合。
-   * tick 每帧把权重写入：
-   *   - ParamMouthForm: 元音形状 (-1 圆 O/A ~ +1 扁 I/E)
-   *   - ParamMouthA/E/I/O/U: VRoid 风格模型独立参数 (Cubism 4 模型多数没有，但 SDK 静默忽略未知 param)
+   * 每帧把权重写入：
+   *   - ParamMouthForm（真实 Id 由 live2d-param-resolver 解析）: 元音形状 (-1 圆 O/A ~ +1 扁 I/E)
+   *   - ParamMouthA/E/I/O/U: VRoid 风格模型独立参数 (Cubism 4 模型多数没有，SDK 静默忽略)
    */
   setVowelWeights(weights: { A: number; E: number; I: number; O: number; U: number }): void {
     this.vowelWeights = {
@@ -408,6 +699,7 @@ export class Live2DRenderer {
    * clamp 让立绘中心始终留在画布内，避免拖丢。
    */
   nudgeOffset(dx: number, dy: number): void {
+    if (!this.model) return
     const dpr = window.devicePixelRatio || 1
     const canvasW = this.app.renderer.width / dpr
     const canvasH = this.app.renderer.height / dpr
@@ -574,6 +866,7 @@ export class Live2DRenderer {
 
   /** 一次清掉 stage 上挂着的所有 Live2DModel —— race 时可能多于 1 个 */
   private disposeAllStageModels(): void {
+    this.unbindModel()
     const stage = this.app.stage
     const victims: PIXI.DisplayObject[] = []
     for (const child of stage.children) {
@@ -594,27 +887,27 @@ export class Live2DRenderer {
     this.model = null
   }
 
+  /**
+   * 兜底路径（仅当拿不到 beforeModelUpdate 事件时生效）：
+   * 用原来的 ticker LOW 优先级写口型（渲染之后写，等下一帧生效）。
+   * 参数级情绪在兜底路径下不可用 —— 没有「同帧生效 + 不累积」的时点保证。
+   */
   private tick = (): void => {
     if (this.destroyed || !this.model) return
-    // 我们只覆盖嘴型 —— 其它参数（眨眼、视线、姿态）走 SDK 默认链路
+    if (this.hookInstalled) return // 正常路径：参数已在 beforeModelUpdate 写完
     try {
       const cm = (this.model as ExtLive2DModel).internalModel?.coreModel
       if (!cm || typeof cm.setParameterValueById !== 'function') return
-      cm.setParameterValueById('ParamMouthOpenY', this.lipsyncValue)
-      // Phase 1 W3: AEIOU → ParamMouthForm
-      //   A/O: 圆嘴 → form 负
-      //   I/E: 扁嘴 → form 正
-      //   U: 中性偏负（撅嘴）
-      //   SDK 对未知 param silent ignore，所以可以无脑全 set
+      const lip = this.lipParams
+      cm.setParameterValueById(lip.mouthOpenId, this.lipsyncValue)
       const v = this.vowelWeights
       const form = (v.I + v.E * 0.5) - (v.O + v.A * 0.3) - v.U * 0.4
-      cm.setParameterValueById('ParamMouthForm', clamp(form, -1, 1))
-      // VRoid / 高级模型独立 AEIOU 参数（Cubism 4 标准模型通常没有，SDK 静默 ignore）
-      cm.setParameterValueById('ParamMouthA', v.A)
-      cm.setParameterValueById('ParamMouthE', v.E)
-      cm.setParameterValueById('ParamMouthI', v.I)
-      cm.setParameterValueById('ParamMouthO', v.O)
-      cm.setParameterValueById('ParamMouthU', v.U)
+      cm.setParameterValueById(lip.mouthFormId, clamp(form, -1, 1))
+      cm.setParameterValueById(lip.vowelIds.A, v.A)
+      cm.setParameterValueById(lip.vowelIds.E, v.E)
+      cm.setParameterValueById(lip.vowelIds.I, v.I)
+      cm.setParameterValueById(lip.vowelIds.O, v.O)
+      cm.setParameterValueById(lip.vowelIds.U, v.U)
     } catch {
       /* ignore */
     }
@@ -623,4 +916,30 @@ export class Live2DRenderer {
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v
+}
+
+/**
+ * 列出 core model 的真实参数 Id。
+ * 优先原生 core（Live2DCubismCore.Model.parameters.ids 是 string[]），
+ * 其次框架缓存的 CubismId[]（toString() 得到参数名）；都拿不到 → 空数组（走标准名盲写）。
+ */
+function listCoreParameterIds(cm: Live2DCoreModel | undefined): string[] {
+  if (!cm) return []
+  try {
+    const native = cm.getModel?.()?.parameters?.ids
+    if (Array.isArray(native) && native.length > 0) {
+      return native.map((id) => String(id)).filter((id) => id.length > 0)
+    }
+  } catch {
+    /* 落到下一个来源 */
+  }
+  try {
+    const cached = cm._parameterIds
+    if (Array.isArray(cached) && cached.length > 0) {
+      return cached.map((id) => String(id)).filter((id) => id.length > 0)
+    }
+  } catch {
+    /* ignore */
+  }
+  return []
 }
