@@ -80,6 +80,61 @@ describe('matchExpression', () => {
   })
 })
 
+describe('matchExpression — v0.25 语义表情名别名', () => {
+  it('anger → angry', () => {
+    expect(matchExpression('angry', ['anger.exp3.json'])).toBe('anger.exp3.json')
+    expect(matchExpression('angry', ['anger', 'joy'])).toBe('anger')
+  })
+
+  it('smug → tease', () => {
+    expect(matchExpression('tease', ['smug.exp3.json'])).toBe('smug.exp3.json')
+    expect(matchExpression('tease', ['smug', 'joy'])).toBe('smug')
+  })
+
+  it('crying → sad', () => {
+    expect(matchExpression('sad', ['crying.exp3.json'])).toBe('crying.exp3.json')
+    expect(matchExpression('sad', ['crying', 'joy'])).toBe('crying')
+  })
+
+  it('规范名与别名同时存在 → 规范名优先（精确匹配按别名顺序）', () => {
+    expect(matchExpression('angry', ['anger.exp3.json', 'angry.exp3.json'])).toBe(
+      'angry.exp3.json',
+    )
+    expect(matchExpression('sad', ['crying.exp3.json', 'sad.exp3.json'])).toBe(
+      'sad.exp3.json',
+    )
+    expect(matchExpression('tease', ['smug.exp3.json', 'tease.exp3.json'])).toBe(
+      'tease.exp3.json',
+    )
+  })
+
+  it('大肥鱼 15 个语义表情名：joy/sad/shy/anxious/calm/neutral 直接命中，anger/smug/crying 走新别名', () => {
+    const dafeiyu = [
+      'neutral', 'calm', 'joy', 'love', 'shy', 'anger', 'sad',
+      'anxious', 'crying', 'smug', 'singing', 'eating', 'crashed', 'drooling', 'disgust',
+    ]
+    expect(matchExpression('happy', dafeiyu)).toBe('joy')
+    expect(matchExpression('sad', dafeiyu)).toBe('sad')
+    expect(matchExpression('shy', dafeiyu)).toBe('shy')
+    expect(matchExpression('anxious', dafeiyu)).toBe('anxious')
+    expect(matchExpression('calm', dafeiyu)).toBe('calm')
+    expect(matchExpression('neutral', dafeiyu)).toBe('neutral')
+    expect(matchExpression('angry', dafeiyu)).toBe('anger')
+    expect(matchExpression('tease', dafeiyu)).toBe('smug')
+  })
+
+  it('emotion 名本身是近义名时也归一化（anger / smug / crying 作为 emotion 传入）', () => {
+    expect(matchExpression('anger', ['angry.exp3.json'])).toBe('angry.exp3.json')
+    expect(matchExpression('smug', ['tease.exp3.json'])).toBe('tease.exp3.json')
+    expect(matchExpression('crying', ['sad.exp3.json'])).toBe('sad.exp3.json')
+  })
+
+  it('新别名不破坏原有 null 语义', () => {
+    expect(matchExpression('angry', ['xyz.exp3.json'])).toBeNull()
+    expect(matchExpression('tease', ['something-F0X.exp3.json'])).toBeNull()
+  })
+})
+
 describe('listAliasesFor', () => {
   it('已注册 emotion 返回 alias 列表', () => {
     expect(listAliasesFor('happy')).toContain('smile')
@@ -93,5 +148,11 @@ describe('listAliasesFor', () => {
 
   it('case-insensitive', () => {
     expect(listAliasesFor('HAPPY')).toContain('smile')
+  })
+
+  it('v0.25 新别名在列表里', () => {
+    expect(listAliasesFor('angry')).toContain('anger')
+    expect(listAliasesFor('tease')).toContain('smug')
+    expect(listAliasesFor('sad')).toContain('crying')
   })
 })

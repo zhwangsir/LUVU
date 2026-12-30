@@ -1283,6 +1283,26 @@ const recommendedCount = computed(() => cfg.models.filter((m) => m.meta?.recomme
         </p>
       </section>
 
+      <!-- v0.25: 自带 / 已安装模型的出处与许可（第三方模型不入仓库，这里只署名） -->
+      <section>
+        <h3>模型署名 (Credits)</h3>
+        <p class="hint">
+          🌸 <b>桃瀬ひより - PRO</b>（Hiyori，2D）：Live2D 官方样例数据（サンプルモデル）。
+          插画：かにビーム；建模：Live2D。依「無償提供マテリアルの使用許諾契約書」
+          （Live2D 原创角色）使用，详见
+          <a href="https://www.live2d.com/download/sample-data/" target="_blank" rel="noreferrer">live2d.com/download/sample-data</a>。
+          装在 <code>~/.luvu/models/Hiyori</code>，不入仓库。
+        </p>
+        <p class="hint">
+          🎒 <b>Sendagaya Shino</b>（千駄ヶ谷 篠，3D）：VRoid Studio 导出的 VRM 0.x 样例模型，
+          许可 <b>CC0</b>（作者 / 名称许可 / 商用许可均为 Allow）。
+          装在 <code>~/.luvu/vrm-models/Sendagaya_Shino.vrm</code>，不入仓库。
+        </p>
+        <p class="hint">
+          模型文件均为本地资产（<code>~/.luvu/</code> 下），不进 Git 仓库；删除后重扫即可重装。
+        </p>
+      </section>
+
       </div>
 
       <div v-show="activeTab === 'scene'">

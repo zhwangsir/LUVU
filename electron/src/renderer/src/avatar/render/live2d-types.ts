@@ -9,7 +9,15 @@ export interface Live2DCoreModel {
   getPartId?: (i: number) => string
   setPartOpacityByIndex?: (i: number, opacity: number) => void
   setPartOpacity?: (id: string, opacity: number) => void
-  setParameterValueById?: (id: string, value: number) => void
+  setParameterValueById?: (id: string, value: number, weight?: number) => void
+  /** Add 叠加（v0.25 参数级情绪用；SDK 每帧 loadParameters() 还原基线，不跨帧累积） */
+  addParameterValueById?: (id: string, value: number, weight?: number) => void
+  getParameterValueById?: (id: string) => number
+  getParameterCount?: () => number
+  /** 原生 core model（Live2DCubismCore.Model）：parameters.ids 是真实参数名（string[]） */
+  getModel?: () => { parameters?: { ids?: unknown[]; count?: number } } | null | undefined
+  /** 框架内部缓存的参数 Id（CubismId[]）—— getModel 拿不到时兜底 */
+  _parameterIds?: unknown[]
 }
 
 export interface Live2DEyeBlink {
@@ -21,6 +29,19 @@ export interface Live2DExpressionRef {
   name?: string
   File?: string
   file?: string
+}
+
+/** model3.json 的 Groups 条目（Target=Parameter 时 Ids 是参数 Id） */
+export interface Live2DParamGroup {
+  Target?: string
+  Name?: string
+  Ids?: string[]
+}
+
+export interface Live2DMotionState {
+  currentGroup?: string
+  currentIndex?: number
+  currentPriority?: number
 }
 
 export interface Live2DInternalModel {
@@ -36,13 +57,25 @@ export interface Live2DInternalModel {
         Motions?: Record<string, unknown[]>
         Expressions?: Array<string | Live2DExpressionRef>
       }
+      /** v0.25: 读 LipSync 组用（口型参数不再写死） */
+      Groups?: Live2DParamGroup[]
     }
   }
   motionManager?: {
+    state?: Live2DMotionState
     expressionManager?: {
       setExpression?: (idOrName: string) => unknown
+      /** 清掉当前 exp3 表情（改用参数级情绪时调用，避免两套叠加） */
+      resetExpression?: () => void
     }
   }
+  /**
+   * pixi-live2d-display 的 InternalModel extends EventEmitter。
+   * v0.25: 订阅 beforeModelUpdate —— motion / 表情 / 眨眼 / 物理 / 姿势 之后、顶点计算之前，
+   * 是写口型与参数级情绪的正确时点（同帧生效 + SDK 随后 loadParameters() 不累积）。
+   */
+  on?: (event: string, handler: (...args: unknown[]) => void) => unknown
+  off?: (event: string, handler: (...args: unknown[]) => void) => unknown
 }
 
 export interface Live2DModelInternal {

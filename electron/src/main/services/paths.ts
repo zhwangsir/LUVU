@@ -61,8 +61,11 @@ export function getPaths(): LuvuPaths {
   //   1. 项目内 models-library —— 已从 17GB 外部源精挑 765 个最优质模型复制进来，
   //      作为内置资源（标 builtin → complete 即 recommended）。
   //   2. 项目根、仓库根 —— 兜底 demo（SKIP_DIRS 含 'electron'，不会重扫 models-library）。
-  // 不再扫描 ~/.luvu/models（外部全量库软链）与旧的 Live2d-model-master：
-  //   立绘路径现在指向项目内部，外部源文件夹保持原样、只是不再被扫描。
+  //   3. v0.25 补回 <userDataDir>/models（~/.luvu/models）—— 用户自己装进来的 Live2D 模型
+  //      （第三方 / 官方样例等）。v0.22 起这条路径被移出搜索路径，导致装在 ~/.luvu/models 的
+  //      模型扫不到（表现：设置页模型列表里没有、灵魂档案指向它也加载不出来）。
+  //      排在最后 = 既有优先级逐字不变，只新增「库里没有的」用户模型；source 标 user（不自动 recommended）。
+  // 仍然不扫描外部全量库软链与旧的 Live2d-model-master。
   // models-library 作为独立 root → IP 在 depth=1, character_dir 在 depth=2，恰好符合 MAX_DEPTH=3
   const modelsLibraryDir = app.isPackaged
     ? join(projectRoot, 'models-library') // 打包后跟 resources 同级
@@ -71,6 +74,7 @@ export function getPaths(): LuvuPaths {
     modelsLibraryDir,
     projectRoot,
     resolve(projectRoot, '..'),
+    join(userDataDir, 'models'),
   ])
 
   cached = {

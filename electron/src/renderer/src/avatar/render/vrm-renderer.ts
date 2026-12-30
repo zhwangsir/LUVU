@@ -890,6 +890,9 @@ export class VRMRenderer {
       canvas: { width: this.cssWidth, height: this.cssHeight },
       proceduralPose: this.bones.size > 0 && !this.animationAction,
       hasHeadBone: !!this.headNode,
+      springBone: this.vrm?.springBoneManager?.springBones
+        ? { count: this.vrm.springBoneManager.springBones.size }
+        : null,
     }
   }
 
