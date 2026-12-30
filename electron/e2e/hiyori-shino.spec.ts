@@ -14,7 +14,7 @@
  *   4. 视线跟随（鼠标 → LookAt yaw/pitch，反向符号翻转）
  *   5. SpringBone（springBoneManager.springBones 数量 > 0，vrm.update 每帧更新）
  *
- * 模型不在仓库里：缺失时对应 test skip。截图写 SHOT_DIR（任务 artifacts 目录）。
+ * 模型不在仓库里：缺失时对应 test skip。截图写 SHOT_DIR（默认系统临时目录，可用环境变量 LUVU_E2E_SHOT_DIR 指定）。
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { resolve, dirname, join } from 'node:path'
@@ -26,8 +26,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const ELECTRON_ENTRY = resolve(__dirname, '..', 'out', 'main', 'index.js')
 const HIYORI_SRC = join(homedir(), '.luvu', 'models', 'Hiyori')
 const SHINO_SRC = join(homedir(), '.luvu', 'vrm-models', 'Sendagaya_Shino.vrm')
-const SHOT_DIR =
-  '/Users/winery/.minimax/bunny/spaces/LUVU-开发-a75e0650-9953-459e-a261-40c6b56bcf1f/artifacts/75401137-LUVU-人物模型接入'
+// 截图目录：默认系统临时目录；需要留存证据时用环境变量 LUVU_E2E_SHOT_DIR 指定（不写死本机路径）
+const SHOT_DIR = process.env.LUVU_E2E_SHOT_DIR ?? join(tmpdir(), 'luvu-e2e-shots')
 const HAS_HIYORI = existsSync(join(HIYORI_SRC, 'hiyori_pro_t11.model3.json'))
 const HAS_SHINO = existsSync(SHINO_SRC)
 mkdirSync(SHOT_DIR, { recursive: true })
