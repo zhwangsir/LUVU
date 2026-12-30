@@ -20,6 +20,7 @@ import { safeResolve } from './fs-safe'
 import { registerSystemToolset } from './builtin-system'
 import { ensureDir, getPaths } from '../paths'
 import { getSharedComfyClient } from '../comfyui/client'
+import { assertWorkflowRunnable } from '../comfyui/preflight'
 import { buildStickerWorkflow, type StickerParams } from '../comfyui/workflows'
 import { addMemoryForActive } from '../memory-store'
 // v0.23：记忆写入统一走 embeddings.ts（真 endpoint 优先，未配/失败 hash 兜底）
@@ -109,6 +110,8 @@ function registerCreativeTools(getWindow: () => BrowserWindow | null): void {
         emotion,
         ...(extraPrompt !== undefined ? { extraPrompt } : {}),
       })
+      // 先预检：模型 / 节点不在端点上就明确报错（不静默换模型、不回退云端）
+      await assertWorkflowRunnable(client, wf)
 
       // 通知 renderer 开始（让 StickerOverlay 知道有任务在跑，可显 spinner）
       const win0 = getWindow()

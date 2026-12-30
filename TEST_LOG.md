@@ -1,6 +1,25 @@
 # TEST_LOG.md — LUVU
 
-> 最后更新：2026-12-28
+> 最后更新：2026-12-31
+
+- 2026-12-31 **阶段 1 收尾：默认端点 / 默认模型校正 + 本地 t2v（工作树 `.worktrees/local-comfy-defaults`，分支 `feat/local-comfy-defaults`，未 commit / 未 push / 未部署）**：
+  - 默认 checkpoint 校正：旧默认「GhostMix鬼混_V2.0」在任何 ComfyUI 上都不存在 → 默认图像模型改成分件式 `qwen_image_2.1_int8_convrot.safetensors`（UNETLoader + CLIPLoader(qwen_image) + VAELoader + TextEncodeQwenImage21），预设 cfg=1 / 25 步 / euler / simple（cfg>1 真机过曝发白）。预设按**精确文件名**匹配：同族但没真机验证过的权重（如 `chatrlabs\qwen-image-2.1-step90000-…`）归 unsupported，不列进「能跑」
+  - 默认端点：`comfyui_endpoint=http://workstation:28390`（LB 图像池）、`comfyui_video_endpoint=http://workstation:28391`（LB 视频池，未配回落图像端点）。选 LB 是因为它有「节点类 + 权重」能力路由、`/interrupt` 只打断自己的 prompt（直连 ComfyUI 的 interrupt 是后端全局的，会误伤同机其它项目的任务）、缺能力时诚实 503
+  - t2v 本地化：删除 `Wan2TextToVideoApi`（云端付费、需登录 Comfy 账号），改本地 MiniMax H3 导演台节点（`MiniMaxH3Director` + `CreateVideo` + `SaveVideo` mp4/h264）；`timeline_data` 必须 v5 + `editMode=segment` + `segments[0].prompt`（空串 / v4 `global.prompt` 都被节点忽略）；seed 钳 INT32；**workflow 里不再有任何 `*Api` 节点，也不做静默回退**
+  - 新增 `services/comfyui/preflight.ts`：提交前校验节点类与权重文件，缺失就明确报错（带当前可选清单），不静默换模型、不回退云端付费 API；产物全部下载失败也抛错
+  - `client.ts`：出图 / 出片两个端点单例；取消改为 pid 作用域（`cancelPrompt`：先确认自己的 prompt 在 running/pending，再发 `/interrupt {prompt_id}` 或 `/queue {delete:[pid]}`，查不到就一个中断请求都不发）；下载超时覆盖**读 body 全过程** + 网络类失败重试 3 次（真机踩坑：body 阶段 `read ETIMEDOUT` → undici `terminated`，t2i 曾在 124.9s 断过一次）
+  - UI（创作工坊）：模型 / sampler / scheduler / steps / cfg 留空即用 main 侧预设；t2v 表单换成本地视频模型 + 比例 + 时长 + seed；显示视频端点与 unsupported 提示
+  - 测试：`workflows.test.ts` 重写（30 例）、`client.test.ts`（19 例）、新增 `preflight.test.ts`（14 例）、`config-store.test.ts` / `builtin-creative.test.ts` 补默认端点与预检用例；`m7-e2e.smoke.test.ts` 改成**默认配置 + LUVU 自己的代码路径**（t2i / sticker / t2v）
+  - 验证（macOS arm64，Node 24 / pnpm 10）：
+    - `pnpm typecheck` exit 0
+    - `pnpm test`：**62 文件 passed / 5 skipped；888 passed / 9 skipped（897 用例）**
+    - `pnpm -F luvu-electron build` exit 0；`npx playwright test e2e/launch.spec.ts`：2 passed（真 Electron 启动 + IPC ready）
+    - `SMOKE_TEST=1` `m7-e2e.smoke.test.ts`：3 passed（默认配置真机出图 / 出片）
+      - t2i：`http://workstation:28390` + `qwen_image_2.1_int8_convrot.safetensors`，prompt_id `85f9caa2-41ca-493e-9cf9-c07e177f05d7`，26.3s，1024×1024 PNG 2180.1 KB
+      - sticker（builtin `creative_generate_sticker` 同款 workflow）：prompt_id `2cef3a71-7475-4ce9-a9fa-884de83e345c`，11.2s，PNG 1384.6 KB
+      - t2v：`http://workstation:28391` + `MiniMax_H3_FL2VA_pruned_nvfp4.safetensors`，prompt_id `0b0e011f-c386-424f-b118-e1ba17ca8f2a`，33.3s，864×480 / 24fps / 56 帧 / 2.33s / h264+aac / 0.89 MB（抽帧目检与提示词一致）
+    - 真应用（空白数据目录 = 纯默认配置）核对：`status()` 返默认端点 + `video_ok=true`；`listCheckpoints()` 3 个能跑（默认排第一）+ 21 个 unsupported；`listVideoModels()` 1 个能跑 + 9 个 unsupported
+  - 未做：git commit / push / tag / Release / 部署（需用户单独确认）；ToIV 在用的 8188/8189 未改配置、未中断任务（复查队列 running=0 pending=0）
 
 - 2026-12-28 **v0.23 开发中批（工作区改动，未 commit / 未 push / 未打 tag）**：
   - 方向1 记忆与 RAG 真落地：

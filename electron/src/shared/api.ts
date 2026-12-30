@@ -653,13 +653,32 @@ export interface LuvuApi {
   }
   /** v0.17 ComfyUI Phase 2「创作工坊」：文生图 / 图生图 / 文生视频 / 图生视频 */
   comfyui: {
-    status(): Promise<{ ok: boolean; endpoint?: string; detail?: unknown; error?: string }>
+    status(): Promise<{
+      ok: boolean
+      endpoint?: string
+      detail?: unknown
+      error?: string
+      video_endpoint?: string
+      video_ok?: boolean
+      video_error?: string
+      defaults?: { imageModel: string; videoModel: string }
+    }>
 
-    // 动态资源列表
-    listCheckpoints(): Promise<{ ok: boolean; items: string[]; error?: string }>
+    // 动态资源列表（items = LUVU 能直接跑的；unsupported = 端点上有但没有预设的）
+    listCheckpoints(): Promise<{
+      ok: boolean
+      items: string[]
+      unsupported?: string[]
+      error?: string
+    }>
     listLoras(): Promise<{ ok: boolean; items: string[]; error?: string }>
     listSamplers(): Promise<{ ok: boolean; samplers: string[]; schedulers: string[]; error?: string }>
-    listVideoModels(): Promise<{ ok: boolean; items: string[]; error?: string }>
+    listVideoModels(): Promise<{
+      ok: boolean
+      items: string[]
+      unsupported?: string[]
+      error?: string
+    }>
 
     // 图片上传
     uploadImage(payload: { srcPath: string }): Promise<{
@@ -705,13 +724,22 @@ export interface LuvuApi {
       filenamePrefix?: string
     }): Promise<{ ok: boolean; prompt_id?: string; files?: string[]; error?: string }>
 
-    // 文生视频
+    // 文生视频（本地 MiniMax H3，不走云端 API）
     generateVideoT2V(payload: {
       prompt: string
-      model: string
+      /** 本地视频模型；缺省用 main 侧默认 */
+      model?: string
+      /** 16:9 / 9:16 / 1:1 / 4:3 / 3:4 */
+      ratio?: string
+      width?: number
+      height?: number
+      /** 时长秒数（缺省 4） */
+      duration?: number
+      frames?: number
+      fps?: number
+      steps?: number
+      cfg?: number
       seed?: number
-      promptExtend?: boolean
-      watermark?: boolean
       filenamePrefix?: string
     }): Promise<{ ok: boolean; prompt_id?: string; files?: string[]; error?: string }>
 

@@ -4,7 +4,7 @@
 
 ## 1. 当前状态快照（2026-12-28）
 
-- **M0–M6 完成**；**M7 创造统一完成**（dialog `creative_generate_sticker` 已接入，t2i/i2i/i2v 真机跑通；t2v 格式已修但执行需 ComfyUI 登录 Comfy 账号）；**M8 灵魂社会 0.22 收口**（同框 GUI + active 热切换 + 跨灵魂被动倾听）。
+- **M0–M6 完成**；**M7 创造统一完成**（dialog `creative_generate_sticker` 已接入，t2i/i2i/i2v/t2v 全部本地真机跑通；2026-12-30 起 t2v 走本地 MiniMax H3，不再用云端付费 API）；**M8 灵魂社会 0.22 收口**（同框 GUI + active 热切换 + 跨灵魂被动倾听）。
 - **v0.23 开发中（未发版 / 未打 tag）**：记忆与 RAG 真落地（真 embedding + 旧记忆重嵌入迁移 + LLM 记忆抽取 + 每日反思真总结/定时器/入口 + 跨灵魂事件真 embedding）；OpenAI-compat tool_calls 严格序列修复；旧文档提炼为 `docs/` 新文档；`MotionFactoryPanel` 接线；设置面板补 Embedding 配置。
 - 本地验证基线：typecheck 通过；vitest 715 passed / 7 skipped（56 文件、722 用例，v0.23 新增 27 例）；`SMOKE_TEST=1` M8 闭环 smoke 3 passed；Playwright Electron e2e 3 passed。
 - GitHub 上尚无 Release / tag（`v0.22.0` 曾计划作为第一个 GitHub Release），无 issue / PR。
@@ -20,7 +20,7 @@
 | **M4 能干活**（v0.17+） | 打开文件、跑命令、查代码 | 🟡 核心已落地 | 手写 MCP client、动态工具注入、审批/信任模式、熔断、fs/web/computer/office/creative 工具、vision grounding、agent_task；仍可做：agent loop step-by-step checkpoint、更多可解释性 UI |
 | **M5 能主动**（v0.8–v0.20） | 像「在那儿」的存在 | ✅ 完成 | PerceptionBus 5 sensor、AttentionScheduler、proactive/reactive、9 BehaviorAction、桌面漫步、时段/屏幕感知 |
 | **M6 能进化**（v0.19–v0.20，持续） | 用一个月明显不同 | 🟡 持续 | 24h soul auto-learner、yaml diff 审计、character pack、跨灵魂情感、v0.1→v2.0 迁移、character-eval；v0.23 补每日反思（LLM + 定时器 + UI 入口）；仍缺元认知 UI / 记忆强化遗忘字段 |
-| **M7 创造统一**（v0.20–v0.21） | 对话/TTS/motion/生图/视频/RPA 同一决策路径 | ✅ 核心完成（t2v 受限） | `generate_sticker` action + `creative_generate_sticker` dialog tool + ComfyUI t2i/i2i/i2v 真机 + StickerOverlay + 作品写记忆；**剩余**：t2v 需 ComfyUI 登录（本地推理 t2v workflow 待做）、视频作品展示 UI、MotionFactory 评分 description_match 占位 |
+| **M7 创造统一**（v0.20–v0.21） | 对话/TTS/motion/生图/视频/RPA 同一决策路径 | ✅ 核心完成 | `generate_sticker` action + `creative_generate_sticker` dialog tool + ComfyUI t2i/i2i/i2v/t2v 本地真机 + StickerOverlay + 作品写记忆；**剩余**：视频作品展示 UI、MotionFactory 评分 description_match 占位 |
 | **M8 灵魂社会**（v0.21–v0.22） | 多灵魂并行、互相记得、同框 | ✅ 0.22 收口 / 🟡 交互剩余 | 已 ship：mounted IPC、per-character planner、跨灵魂 event 写入与 prompt 读入、同框 GUI（Q2/Q3/A1）、shader 跨 context 隔离、v0.23 跨灵魂真 embedding；**deferred**：非 active hit-test 路由（first-hit-wins）、灵魂↔灵魂主动 reactive 反应 |
 | **M9 自主进化**（原计划 v0.22） | 她自己改自己，主人审批后落地 | 🔴 未动工 | 见 §3 |
 | **M10 真硅基生命**（长期） | 关电脑她还活着 | 🔴 未动工 | 见 §4 |

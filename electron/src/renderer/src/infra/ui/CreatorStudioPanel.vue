@@ -13,13 +13,21 @@ const tab = ref<Tab>('t2i')
 
 // === 全局资源 ===
 const checkpoints = ref<string[]>([])
+/** 端点上存在、但 LUVU 没登记预设的图像模型（不列进下拉；硬选会在预检时明确报错） */
+const unsupportedCheckpoints = ref<string[]>([])
 const samplers = ref<string[]>([])
 const schedulers = ref<string[]>([])
 const videoModels = ref<string[]>([])
+const unsupportedVideoModels = ref<string[]>([])
 const loading = ref(false)
 const endpoint = ref<string>('')
+const videoEndpoint = ref<string>('')
 const connected = ref<boolean | null>(null)
+const videoConnected = ref<boolean | null>(null)
 const statusError = ref<string>('')
+const videoStatusError = ref<string>('')
+/** main 侧默认模型（端点上真实存在）—— UI 不做选择时就是它 */
+const defaults = ref<{ imageModel: string; videoModel: string } | null>(null)
 
 async function refreshResources(): Promise<void> {
   loading.value = true
@@ -28,6 +36,10 @@ async function refreshResources(): Promise<void> {
     connected.value = st.ok
     endpoint.value = st.endpoint ?? ''
     statusError.value = st.error ?? ''
+    videoEndpoint.value = st.video_endpoint ?? ''
+    videoConnected.value = st.video_ok ?? null
+    videoStatusError.value = st.video_error ?? ''
+    defaults.value = st.defaults ?? null
     if (!st.ok) return
     const [ck, sm, vm] = await Promise.all([
       window.api.comfyui.listCheckpoints(),
@@ -35,57 +47,67 @@ async function refreshResources(): Promise<void> {
       window.api.comfyui.listVideoModels(),
     ])
     checkpoints.value = ck.items ?? []
+    unsupportedCheckpoints.value = ck.unsupported ?? []
     samplers.value = sm.samplers ?? []
     schedulers.value = sm.schedulers ?? []
     videoModels.value = vm.items ?? []
-    if (!t2iForm.value.checkpoint && checkpoints.value.length > 0) {
-      const pick = checkpoints.value.find((c) => /ghost|anime|noobai|animagine|pony/i.test(c)) ?? checkpoints.value[0]
-      t2iForm.value.checkpoint = pick!
-      i2iForm.value.checkpoint = pick!
-    }
+    unsupportedVideoModels.value = vm.unsupported ?? []
+
+    // 模型初值 = main 侧默认（列表已把默认排最前）；不再按文件名猜「哪个像动漫模型」
+    const imageDefault = defaults.value?.imageModel
+    const imagePick =
+      imageDefault && checkpoints.value.includes(imageDefault)
+        ? imageDefault
+        : (checkpoints.value[0] ?? '')
+    if (!t2iForm.value.checkpoint) t2iForm.value.checkpoint = imagePick
+    if (!i2iForm.value.checkpoint) i2iForm.value.checkpoint = imagePick
+
+    const videoDefault = defaults.value?.videoModel
+    const videoPick =
+      videoDefault && videoModels.value.includes(videoDefault)
+        ? videoDefault
+        : (videoModels.value[0] ?? '')
+    if (!t2vForm.value.model) t2vForm.value.model = videoPick
+
     // i2v 必须用视频 checkpoint(Wan AIO 等)— 不能复用 t2i 的图像模型挑选,否则
-    // 默认值就是一个跑不了视频的 SD checkpoint(2026-10-09 批 B 真机诊断发现)
-    if (!i2vForm.value.checkpoint && checkpoints.value.length > 0) {
-      const videoPick =
+    // 默认值就是一个跑不了视频的 SD checkpoint(2026-10-09 批 B 真机诊断发现)。
+    // 端点上没有就留空,提交时 preflight 会明确报「该输入当前没有任何可选文件」。
+    if (!i2vForm.value.checkpoint) {
+      const videoCkpt =
         checkpoints.value.find((c) => /wan.*i2v|wan.*aio|fusionx.*video|rapid.*aio/i.test(c)) ??
         checkpoints.value.find((c) => /wan|hunyuan|ltx|video/i.test(c))
-      if (videoPick) i2vForm.value.checkpoint = videoPick
+      if (videoCkpt) i2vForm.value.checkpoint = videoCkpt
     }
-    if (!t2iForm.value.sampler && samplers.value.length > 0) {
-      const s = samplers.value.find((x) => x === 'euler_ancestral') ?? samplers.value[0]
-      t2iForm.value.sampler = s!
-      i2iForm.value.sampler = s!
-      i2vForm.value.sampler = s!
-    }
-    if (!t2iForm.value.scheduler && schedulers.value.length > 0) {
-      t2iForm.value.scheduler = 'normal'
-      i2iForm.value.scheduler = 'normal'
-      i2vForm.value.scheduler = 'simple'
-    }
-    if (!t2vForm.value.model && videoModels.value.length > 0) {
-      t2vForm.value.model = videoModels.value[0]!
-    }
+
+    // sampler / scheduler / steps / cfg 一律留空 = 用模型预设
+    // （Qwen-Image 2.1 要 cfg=1；SD1.5 时代硬编码的 7.5 / euler_ancestral 会过曝发白）
   } finally {
     loading.value = false
   }
 }
 
 // === 表单 ===
+// steps / cfg / sampler / scheduler 留空 = 用 main 侧模型预设
+// （不同模型的推荐值差很多：Qwen-Image 2.1 要 cfg=1，SD1.5 时代硬编码的 7.5 会过曝发白）
 const t2iForm = ref({
   prompt: '', negative: '', checkpoint: '',
-  width: 768, height: 768, steps: 24, cfg: 7.5,
+  width: 1024, height: 1024,
+  steps: undefined as number | undefined,
+  cfg: undefined as number | undefined,
   sampler: '', scheduler: '', seed: -1,
 })
 const i2iForm = ref({
   prompt: '', negative: '', checkpoint: '',
   inputImage: '', inputImagePreview: '', denoise: 0.55,
-  width: 768, height: 768, steps: 28, cfg: 7.5,
+  width: 1024, height: 1024,
+  steps: undefined as number | undefined,
+  cfg: undefined as number | undefined,
   sampler: '', scheduler: '', seed: -1,
 })
+// 本地文生视频：模型 + 比例 + 时长（云端 API 时代的 resolution / promptExtend / watermark 已移除）
 const t2vForm = ref({
-  prompt: '', negativePrompt: '', model: '',
-  resolution: '720P', ratio: '16:9', duration: 5,
-  seed: -1, promptExtend: true, watermark: false,
+  prompt: '', model: '',
+  ratio: '16:9', duration: 4, seed: -1,
 })
 const i2vForm = ref({
   prompt: '', negative: '', checkpoint: '',
@@ -143,13 +165,28 @@ function withSeed<T extends { seed: number }>(v: T): T {
   return v.seed < 0 ? { ...v, seed: undefined as unknown as number } : v
 }
 
+/**
+ * 去掉空值（undefined / 空串）→ main 侧用模型预设兜底。
+ * 返回类型把 undefined 从每个字段里剔掉：exactOptionalPropertyTypes 下
+ * `steps: number | undefined` 不能直接塞给 `steps?: number`。
+ */
+type Cleaned<T> = { [K in keyof T]: Exclude<T[K], undefined> }
+
+function compact<T extends Record<string, unknown>>(v: T): Cleaned<T> {
+  const out: Record<string, unknown> = {}
+  for (const [k, val] of Object.entries(v)) {
+    if (val === undefined || val === '') continue
+    out[k] = val
+  }
+  return out as Cleaned<T>
+}
+
 async function runT2I(): Promise<void> {
   if (!t2iForm.value.prompt.trim()) return alert('prompt 不能为空')
-  if (!t2iForm.value.checkpoint) return alert('选一个 checkpoint')
   running.value = true
   progressMsg.value = '提交中…'
   try {
-    const r = await window.api.comfyui.generateImage(withSeed(t2iForm.value))
+    const r = await window.api.comfyui.generateImage(compact(withSeed(t2iForm.value)))
     lastResult.value = r
     progressMsg.value = r.ok ? `完成 ✓ ${r.files?.length ?? 0} 张` : `失败: ${r.error}`
   } finally {
@@ -160,11 +197,10 @@ async function runT2I(): Promise<void> {
 async function runI2I(): Promise<void> {
   if (!i2iForm.value.inputImage) return alert('请先上传一张图')
   if (!i2iForm.value.prompt.trim()) return alert('prompt 不能为空')
-  if (!i2iForm.value.checkpoint) return alert('选一个 checkpoint')
   running.value = true
   progressMsg.value = '提交中…'
   try {
-    const r = await window.api.comfyui.generateI2I(withSeed(i2iForm.value))
+    const r = await window.api.comfyui.generateI2I(compact(withSeed(i2iForm.value)))
     lastResult.value = r
     progressMsg.value = r.ok ? `完成 ✓ ${r.files?.length ?? 0} 张` : `失败: ${r.error}`
   } finally {
@@ -174,12 +210,13 @@ async function runI2I(): Promise<void> {
 
 async function runT2V(): Promise<void> {
   if (!t2vForm.value.prompt.trim()) return alert('prompt 不能为空')
-  if (!t2vForm.value.model) return alert('选一个视频模型')
-  if (t2vForm.value.duration < 2 || t2vForm.value.duration > 15) return alert('时长需在 2-15 秒(Wan2 API 限制)')
+  if (t2vForm.value.duration < 1 || t2vForm.value.duration > 10) {
+    return alert('时长需在 1-10 秒（本地模型帧数上限约 241 帧 @24fps）')
+  }
   running.value = true
-  progressMsg.value = '提交中…文生视频较慢，预计 1-3 分钟'
+  progressMsg.value = '提交中…本地出片较慢，预计 1-5 分钟'
   try {
-    const r = await window.api.comfyui.generateVideoT2V(withSeed(t2vForm.value))
+    const r = await window.api.comfyui.generateVideoT2V(compact(withSeed(t2vForm.value)))
     lastResult.value = r
     progressMsg.value = r.ok ? `完成 ✓ ${r.files?.length ?? 0} 段` : `失败: ${r.error}`
   } finally {
@@ -282,18 +319,21 @@ onMounted(() => {
       <label>Negative (可选)</label>
       <textarea v-model="t2iForm.negative" placeholder="lowres, bad anatomy, ..." rows="2" />
       <div class="row">
-        <div class="col"><label>Checkpoint</label>
+        <div class="col"><label>模型（留空=默认）</label>
           <select v-model="t2iForm.checkpoint">
+            <option value="">（默认：{{ defaults?.imageModel ?? 'main 侧预设' }}）</option>
             <option v-for="c in checkpoints" :key="c" :value="c">{{ c }}</option>
           </select>
         </div>
         <div class="col"><label>Sampler</label>
           <select v-model="t2iForm.sampler">
+            <option value="">（用模型预设）</option>
             <option v-for="s in samplers" :key="s" :value="s">{{ s }}</option>
           </select>
         </div>
         <div class="col"><label>Scheduler</label>
           <select v-model="t2iForm.scheduler">
+            <option value="">（用模型预设）</option>
             <option v-for="s in schedulers" :key="s" :value="s">{{ s }}</option>
           </select>
         </div>
@@ -304,6 +344,12 @@ onMounted(() => {
         <div class="col"><label>Steps</label><input type="number" v-model.number="t2iForm.steps" /></div>
         <div class="col"><label>CFG</label><input type="number" v-model.number="t2iForm.cfg" step="0.5" /></div>
         <div class="col"><label>Seed (-1=随机)</label><input type="number" v-model.number="t2iForm.seed" /></div>
+      </div>
+      <div v-if="connected && checkpoints.length === 0" class="warn">
+        ⚠ 该端点上没有 LUVU 能直接跑的图像模型（需要已登记预设的分件式模型或经典 checkpoint）。提交会在预检时明确报错，不会静默换模型、也不会回退云端。
+      </div>
+      <div v-else-if="unsupportedCheckpoints.length > 0" class="hint">
+        端点上另有 {{ unsupportedCheckpoints.length }} 个模型未登记预设，未列入下拉：{{ unsupportedCheckpoints.slice(0, 4).join(' / ') }}{{ unsupportedCheckpoints.length > 4 ? ' …' : '' }}
       </div>
       <button class="primary" :disabled="running || !connected" @click="runT2I">
         {{ running ? '生成中…' : '生成图片' }}
@@ -323,8 +369,9 @@ onMounted(() => {
       <label>Negative (可选)</label>
       <textarea v-model="i2iForm.negative" rows="2" />
       <div class="row">
-        <div class="col"><label>Checkpoint</label>
+        <div class="col"><label>模型（留空=默认）</label>
           <select v-model="i2iForm.checkpoint">
+            <option value="">（默认：{{ defaults?.imageModel ?? 'main 侧预设' }}）</option>
             <option v-for="c in checkpoints" :key="c" :value="c">{{ c }}</option>
           </select>
         </div>
@@ -333,6 +380,7 @@ onMounted(() => {
         </div>
         <div class="col"><label>Sampler</label>
           <select v-model="i2iForm.sampler">
+            <option value="">（用模型预设）</option>
             <option v-for="s in samplers" :key="s" :value="s">{{ s }}</option>
           </select>
         </div>
@@ -342,50 +390,53 @@ onMounted(() => {
         <div class="col"><label>CFG</label><input type="number" v-model.number="i2iForm.cfg" step="0.5" /></div>
         <div class="col"><label>Seed</label><input type="number" v-model.number="i2iForm.seed" /></div>
       </div>
+      <div v-if="connected && checkpoints.length === 0" class="warn">
+        ⚠ 该端点上没有 LUVU 能直接跑的图像模型。提交会在预检时明确报错，不会静默换模型。
+      </div>
       <button class="primary" :disabled="running || !connected || !i2iForm.inputImage" @click="runI2I">
         {{ running ? '生成中…' : '基于此图生成' }}
       </button>
     </section>
 
-    <!-- 文生视频 -->
+    <!-- 文生视频（本地推理，不走任何云端付费 API） -->
     <section v-show="tab === 't2v'" class="form">
+      <div class="ep-line">
+        <span :class="['dot', videoConnected === true ? 'ok' : videoConnected === false ? 'err' : '']" />
+        <span class="ep" :title="videoEndpoint">视频端点：{{ videoEndpoint || '未配置' }}</span>
+        <span class="muted">本地推理 · 不调用任何云端付费 API</span>
+      </div>
+      <div v-if="videoConnected === false" class="warn">
+        ⚠ 视频端点不可达：{{ videoStatusError || '去 Settings 里设 comfyui_video_endpoint' }}
+      </div>
       <label>Prompt（视频描述）</label>
       <textarea v-model="t2vForm.prompt" rows="4" placeholder="一只白色小猫在草地上奔跑，阳光明媚..." />
-      <label>Negative（负向描述，可选）</label>
-      <textarea v-model="t2vForm.negativePrompt" rows="2" />
       <div class="row">
-        <div class="col"><label>视频模型 (Wan2 API)</label>
+        <div class="col"><label>本地视频模型（留空=默认）</label>
           <select v-model="t2vForm.model">
+            <option value="">（默认：{{ defaults?.videoModel ?? 'main 侧预设' }}）</option>
             <option v-for="m in videoModels" :key="m" :value="m">{{ m }}</option>
-            <option v-if="videoModels.length === 0" disabled>未发现 — 需 ComfyUI 装 Wan2 节点</option>
-          </select>
-        </div>
-        <div class="col"><label>分辨率</label>
-          <select v-model="t2vForm.resolution">
-            <option value="720P">720P</option>
-            <option value="1080P">1080P</option>
           </select>
         </div>
         <div class="col"><label>比例</label>
           <select v-model="t2vForm.ratio">
-            <option value="16:9">16:9</option>
-            <option value="9:16">9:16</option>
-            <option value="1:1">1:1</option>
-            <option value="4:3">4:3</option>
-            <option value="3:4">3:4</option>
+            <option value="16:9">16:9（864×480）</option>
+            <option value="9:16">9:16（480×864）</option>
+            <option value="1:1">1:1（768×768）</option>
+            <option value="4:3">4:3（864×640）</option>
+            <option value="3:4">3:4（640×864）</option>
           </select>
         </div>
-        <div class="col"><label>时长 (秒, 2-15)</label><input type="number" v-model.number="t2vForm.duration" min="2" max="15" step="1" /></div>
+        <div class="col"><label>时长 (秒, 1-10)</label><input type="number" v-model.number="t2vForm.duration" min="1" max="10" step="1" /></div>
+        <div class="col"><label>Seed (-1=随机)</label><input type="number" v-model.number="t2vForm.seed" /></div>
       </div>
-      <div class="row">
-        <div class="col"><label>Seed</label><input type="number" v-model.number="t2vForm.seed" /></div>
-        <div class="col"><label>Prompt Extend</label>
-          <input type="checkbox" v-model="t2vForm.promptExtend" />
-        </div>
-        <div class="col"><label>Watermark</label><input type="checkbox" v-model="t2vForm.watermark" /></div>
+      <div v-if="videoModels.length === 0" class="warn">
+        ⚠ 视频端点上没有 LUVU 已登记预设的本地视频模型（需要 MiniMax H3 导演台节点 + 对应权重）。提交会明确报错，不会回退云端付费 API。
       </div>
-      <button class="primary" :disabled="running || !connected" @click="runT2V">
-        {{ running ? '生成中…' : '生成视频（1-3 分钟）' }}
+      <div v-else-if="unsupportedVideoModels.length > 0" class="hint">
+        端点上另有 {{ unsupportedVideoModels.length }} 个视频模型未登记预设，未列入下拉：{{ unsupportedVideoModels.join(' / ') }}
+      </div>
+      <button class="primary" :disabled="running || videoConnected === false" @click="runT2V">
+        {{ running ? '生成中…' : '本地生成视频（约 1-5 分钟）' }}
       </button>
     </section>
 
@@ -404,6 +455,7 @@ onMounted(() => {
       <div class="row">
         <div class="col"><label>Checkpoint (视频)</label>
           <select v-model="i2vForm.checkpoint">
+            <option value="">（未选择）</option>
             <option v-for="c in checkpoints" :key="c" :value="c">{{ c }}</option>
           </select>
         </div>
@@ -416,15 +468,20 @@ onMounted(() => {
         <div class="col"><label>CFG</label><input type="number" v-model.number="i2vForm.cfg" step="0.5" /></div>
         <div class="col"><label>Sampler</label>
           <select v-model="i2vForm.sampler">
+            <option value="">（用预设 euler_ancestral）</option>
             <option v-for="s in samplers" :key="s" :value="s">{{ s }}</option>
           </select>
         </div>
         <div class="col"><label>Scheduler</label>
           <select v-model="i2vForm.scheduler">
+            <option value="">（用预设 simple）</option>
             <option v-for="s in schedulers" :key="s" :value="s">{{ s }}</option>
           </select>
         </div>
         <div class="col"><label>Seed</label><input type="number" v-model.number="i2vForm.seed" /></div>
+      </div>
+      <div class="hint">
+        i2v 走 WanImageToVideo + 经典视频 checkpoint（如 wan2.2-i2v-rapid-aio）。端点上没有视频 checkpoint 时提交会明确报错；纯文字出片请用「🎬 文生视频」页签。
       </div>
       <button class="primary" :disabled="running || !connected || !i2vForm.inputImage" @click="runI2V">
         {{ running ? '生成中…' : '基于此图生成视频（1-3 分钟）' }}
@@ -512,6 +569,15 @@ onMounted(() => {
   border: 1px solid rgba(251, 191, 36, 0.2);
 }
 .warn code { background: #1f2937; padding: 1px 4px; border-radius: 3px; font-family: ui-monospace, monospace; }
+.hint {
+  margin: 12px 0 0; padding: 6px 10px;
+  background: rgba(96, 165, 250, 0.08); color: #93c5fd;
+  font-size: 0.85em; border-radius: 6px;
+  border: 1px solid rgba(96, 165, 250, 0.2);
+  word-break: break-all;
+}
+.ep-line { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.ep-line .ep { max-width: 320px; }
 
 /* === Form === */
 .form, .history { padding: 16px 20px; }

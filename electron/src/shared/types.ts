@@ -123,6 +123,11 @@ export interface RuntimeConfig {
    */
   comfyui_endpoint?: string
   /**
+   * v0.26：视频生成后端 endpoint（本地视频池 LB）。
+   * 留空 = 回落用 comfyui_endpoint。视频走独立端点，避免出片任务和出图任务抢同一个池。
+   */
+  comfyui_video_endpoint?: string
+  /**
    * v0.21 真控：信任模式。true = 工具调用（含 computer_* 鼠键操控 / office_* 写文件 / agent_task）
    * 不弹审批直接执行；false = 未设 policy 的工具每次弹窗确认。
    * ⚠️ 高风险：开启后 LLM 决策会直接操作电脑/写文件。Cmd+Shift+Esc 全局熔断始终有效。
