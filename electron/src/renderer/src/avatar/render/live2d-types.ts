@@ -67,6 +67,14 @@ export interface Live2DInternalModel {
       setExpression?: (idOrName: string) => unknown
       /** 清掉当前 exp3 表情（改用参数级情绪时调用，避免两套叠加） */
       resetExpression?: () => void
+      /**
+       * v0.26: 当前表情 / 默认表情对象。
+       * resetExpression() 只把默认表情放进队列、不改 currentExpression；
+       * 而 setExpression() 判定「请求的表情就是 currentExpression」时直接 return false，
+       * 所以 reset 时要把 currentExpression 一起清掉，否则之后再切回同一个表情会 no-op。
+       */
+      currentExpression?: unknown
+      defaultExpression?: unknown
     }
   }
   /**

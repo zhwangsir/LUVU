@@ -30,6 +30,13 @@ const EMOTION_ALIASES: Record<string, string[]> = {
 }
 
 /**
+ * v0.26 说明（surprise / sleepy）：大肥鱼有 15 个表情文件，但没有「惊讶」「困」对应的表情
+ * （crashed = 宕机、drooling = 流口水，语义不符，不做硬映射）。
+ * 这两个情绪在 Live2DInstance 里**明确回退到参数级情绪**（resetExpression + setParamEmotion），
+ * 保证脸会动；「表情文件优先」的规则不变。
+ */
+
+/**
  * v0.25: 情绪名本身的别名（LLM / 外部来源可能给 anger / smug / crying 这类近义名）。
  * 只归一化已知的近义名；未注册的 emotion 仍按原字符串当 alias 试匹配（保持原行为）。
  */

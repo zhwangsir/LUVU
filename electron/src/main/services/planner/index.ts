@@ -11,6 +11,13 @@
  */
 import type { BehaviorAction, BehaviorPlan, SchedulerDecision } from '@shared/attention'
 import type { ChatMessage, EmotionId } from '@shared/types'
+import {
+  describeMotionGroups,
+  normalizeGroupName,
+  resolveEmotionGroup,
+  resolveRequestedGroup,
+} from '@shared/motion-groups'
+import { listActiveModelMotionGroups } from './model-groups'
 import { buildProvider } from '../llm'
 import { loadConfig } from '../config-store'
 import { loadSoul } from '../soul-loader'
@@ -20,7 +27,15 @@ import { scheduler } from '../attention/scheduler'
 // Round S:用 listMemoriesBySource SQL 直接 filter,避免 over-fetch 漏数据。
 import { listMemoriesBySource } from '../memory-store'
 
-const SYSTEM_PROMPT_TEMPLATE = (soulName: string, masterCall: string, layer1: string, layer2: string): string => `
+const SYSTEM_PROMPT_TEMPLATE = (
+  soulName: string,
+  masterCall: string,
+  layer1: string,
+  layer2: string,
+  motionGroupsBlock: string,
+  exampleGroup: string,
+  lightGroup: string,
+): string => `
 你是 ${soulName}，一个驻留主人桌面的 AI 灵魂。你称呼主人为「${masterCall}」。
 
 ## 你的本质
@@ -45,19 +60,11 @@ ${layer2}
   "actions": [
     { "type": "speak", "text": "...", "emotion": "shy", "intensity": 0.6 },
     { "type": "glance_at_screen", "screen_x": 1234, "screen_y": 567, "duration_ms": 2000, "reason": "..." },
-    { "type": "play_group", "group": "Tap", "reason": "兴奋地动了一下" }
+    { "type": "play_group", "group": "${exampleGroup}", "reason": "兴奋地动了一下" }
   ]
 }
 
-可用动作 group（Live2D 模型自带的常见命名，不在该模型则静默忽略）：
-- "Idle"      静态待机（不必显式调，已自动循环）
-- "Tap"       轻快/开心/俏皮动作 → 配 happy / tease
-- "Flick"     一般晃动 → 配 surprise / neutral
-- "FlickUp"   抬头/惊喜 → 配 surprise / happy
-- "FlickDown" 低头/委屈 → 配 sad / shy
-- "FlickLeft" / "FlickRight"  歪头/犹豫 → 配 shy / tease
-- "Shake"     摇头/否认/激动 → 配 angry / surprise
-- "Flick3"    大幅度三连晃 → 配高强度情绪（intensity > 0.7）
+${motionGroupsBlock}
 
 【可选】generate_sticker：让 LUVU 主动**画一张贴纸送主人**（调 ComfyUI 出图，浮窗弹出在桌面）
 - 触发场景示例：
@@ -86,7 +93,7 @@ ${layer2}
 - 每次 actions 最多 3 个（speak 必给 + 1 个 play_group + 可选 glance/look_back）
 - speak.text 必须是 ${soulName} 的语气，10-30 字最自然
 - emotion 取值: neutral/happy/sad/angry/surprise/shy/tease/sleepy
-- **任何 speak action 都必须同时输出一个 play_group 让身体表达情绪**（哪怕 intensity 低也至少 FlickLeft 歪头）
+- **任何 speak action 都必须同时输出一个 play_group 让身体表达情绪**（哪怕 intensity 低也至少 ${lightGroup}）
 - **speak.text 中绝对不要写情感括号标注**（不要写「（害羞）」「(撒娇)」「【小声】」「~温柔~」等），
   情感完全通过 emotion 字段和语气体现 — 这些括号会被 TTS 直接念出来，破坏沉浸感
 `
@@ -153,20 +160,25 @@ export class BehaviorPlanner {
   /** 主决策入口 */
   async plan(decision: SchedulerDecision): Promise<BehaviorPlan> {
     const sched = scheduler.getConfig()
+    // v0.26：当前立绘模型实际拥有的 motion group（读不到 → 空数组，prompt / rules 走旧兜底）
+    const groups = listActiveModelMotionGroups()
     if (sched.use_llm_planner && this.canCallLlm(sched.llm_planner_max_per_minute)) {
       try {
-        return await this.planWithLlm(decision)
+        return await this.planWithLlm(decision, groups)
       } catch (e) {
         console.warn('[planner] LLM failed, falling back to rules:', e)
-        return this.planWithRules(decision)
+        return this.planWithRules(decision, groups)
       }
     }
-    return this.planWithRules(decision)
+    return this.planWithRules(decision, groups)
   }
 
   // ============ LLM 决策 ============
 
-  private async planWithLlm(decision: SchedulerDecision): Promise<BehaviorPlan> {
+  private async planWithLlm(
+    decision: SchedulerDecision,
+    groups: readonly string[],
+  ): Promise<BehaviorPlan> {
     // v0.17：rate limit budget 仅在「真出去调 LLM」后才计入。
     //   旧版在 try 之前 push → LLM 配置缺失 / 网络抖一下也消耗 budget，
     //   导致 4/min 很快耗尽，剩下全走 rule fallback 看起来"动作没逻辑"。
@@ -175,11 +187,15 @@ export class BehaviorPlanner {
     this.llmCallTimestamps.push(Date.now())
     const provider = buildProvider(cfg.llm_provider, cfg.llm_endpoint, cfg.llm_api_key)
     const soul = loadSoul()
+    const groupHints = promptGroupHints(groups)
     const system = SYSTEM_PROMPT_TEMPLATE(
       soul.config.name,
       soul.config.call_master_as,
       soul.config.layer1_core,
       soul.config.layer2_surface,
+      groupHints.block,
+      groupHints.example,
+      groupHints.light,
     )
 
     // 上下文：近期感知事件 + 当前关注度场
@@ -293,7 +309,7 @@ export class BehaviorPlanner {
 
   // ============ Rule-based fallback ============
 
-  private planWithRules(decision: SchedulerDecision): BehaviorPlan {
+  private planWithRules(decision: SchedulerDecision, groups: readonly string[]): BehaviorPlan {
     const snap = decision.snapshot
     const actions: BehaviorAction[] = []
     const isProactive = decision.reason.startsWith('proactive_monitor')
@@ -307,7 +323,11 @@ export class BehaviorPlanner {
         emotion: 'shy',
         intensity: 0.6,
       })
-      actions.push({ type: 'play_group', group: 'FlickDown', reason: 'rule:idle-concern' })
+      actions.push({
+        type: 'play_group',
+        group: ruleGroup('FlickDown', groups),
+        reason: 'rule:idle-concern',
+      })
     }
     // 视觉好奇：瞥一眼鼠标位置 + 回中 + 上扬动作
     else if (snap.focus_on_screen > 0.6) {
@@ -320,7 +340,11 @@ export class BehaviorPlanner {
           duration_ms: 2000,
           reason: 'curiosity',
         })
-        actions.push({ type: 'play_group', group: 'FlickUp', reason: 'rule:curious-tilt' })
+        actions.push({
+          type: 'play_group',
+          group: ruleGroup('FlickUp', groups),
+          reason: 'rule:curious-tilt',
+        })
         actions.push({ type: 'look_back_to_master', duration_ms: 1500 })
       }
     }
@@ -333,7 +357,7 @@ export class BehaviorPlanner {
         emotion: 'shy',
         intensity: 0.5,
       })
-      actions.push({ type: 'play_group', group: 'FlickLeft', reason: 'rule:comfort' })
+      actions.push({ type: 'play_group', group: ruleGroup('FlickLeft', groups), reason: 'rule:comfort' })
     }
     // proactive 巡视：根据看到的活动说点应景的（LLM 失败 fallback 也要让 AI 开口 + 动一下）
     else if (isProactive) {
@@ -346,7 +370,7 @@ export class BehaviorPlanner {
           intensity: 0.55,
         })
         // 按 emotion 选 group，让 rule fallback 也能有协同动作
-        const g = motionGroupForEmotion(phrase.emotion)
+        const g = motionGroupForEmotion(phrase.emotion, groups)
         if (g) actions.push({ type: 'play_group', group: g, reason: `rule-proactive:${phrase.emotion}` })
       } else {
         actions.push({ type: 'idle_subtle', duration_ms: 3000 })
@@ -357,7 +381,11 @@ export class BehaviorPlanner {
       actions.push({ type: 'idle_subtle', duration_ms: 2500 })
       // 30% 概率小幅偏头 — 减少"完全静止"感
       if (Math.random() < 0.3) {
-        actions.push({ type: 'play_group', group: pickPhrase(['FlickLeft', 'FlickRight']), reason: 'rule:micro-fidget' })
+        actions.push({
+          type: 'play_group',
+          group: ruleGroup(pickPhrase(['FlickLeft', 'FlickRight']), groups),
+          reason: 'rule:micro-fidget',
+        })
       }
     }
 
@@ -552,19 +580,77 @@ function guessMoodFromSnap(
   return { emotion: 'neutral', intensity: 0.5 }
 }
 
-/** v0.17 rules fallback：按 emotion 选 motion group（与 plan-executor.ts EMOTION_GROUP_MAP 同步） */
-function motionGroupForEmotion(emo: EmotionId): string | null {
-  const map: Record<EmotionId, string | null> = {
-    happy: 'Tap',
-    tease: 'Tap',
-    surprise: 'FlickUp',
-    shy: 'FlickDown',
-    sad: 'FlickDown',
-    angry: 'Shake',
-    sleepy: null,
-    neutral: null,
+/**
+ * v0.17 rules fallback：按 emotion 选 motion group。
+ * v0.26：按模型实际拥有的组解析（resolveEmotionGroup 与 plan-executor 共用同一张表）；
+ * 读不到模型组列表时保持旧硬编码 —— 渲染层仍会按模型实际组再解析一次。
+ */
+function motionGroupForEmotion(emo: EmotionId, available: readonly string[]): string | null {
+  if (available.length === 0) {
+    const map: Record<EmotionId, string | null> = {
+      happy: 'Tap',
+      tease: 'Tap',
+      surprise: 'FlickUp',
+      shy: 'FlickDown',
+      sad: 'FlickDown',
+      angry: 'Shake',
+      sleepy: null,
+      neutral: null,
+    }
+    return map[emo]
   }
-  return map[emo]
+  return resolveEmotionGroup(emo, available).group
+}
+
+/** rules 里写死的 Hiyori 系组名 → 模型真有的组（读不到模型时原样返回） */
+function ruleGroup(requested: string, available: readonly string[]): string {
+  if (available.length === 0) return requested
+  return resolveRequestedGroup(requested, available).group ?? requested
+}
+
+/** 读不到模型组列表时 prompt 用的通用说明（渲染层会把不存在的组映射到语义相近的动作） */
+const GENERIC_MOTION_GROUPS_BLOCK = `可用动作 group（Live2D 模型自带的常见命名；模型没有同名组时会自动映射到语义相近的动作）：
+- "Idle"      静态待机（不必显式调，已自动循环）
+- "Tap"       轻快/开心/俏皮动作 → 配 happy / tease
+- "Flick"     一般晃动 → 配 surprise / neutral
+- "FlickUp"   抬头/惊喜 → 配 surprise / happy
+- "FlickDown" 低头/委屈 → 配 sad / shy
+- "FlickLeft" / "FlickRight"  歪头/犹豫 → 配 shy / tease
+- "Shake"     摇头/否认/激动 → 配 angry / surprise
+- "Flick3"    大幅度三连晃 → 配高强度情绪（intensity > 0.7）`
+
+/**
+ * v0.26：prompt 里的动作组段落 —— 有模型真实组名就列真实组名（LLM 不用猜），
+ * 读不到模型时回退到通用说明。
+ */
+function promptGroupHints(available: readonly string[]): {
+  block: string
+  example: string
+  light: string
+} {
+  if (available.length === 0) {
+    return { block: GENERIC_MOTION_GROUPS_BLOCK, example: 'Tap', light: 'FlickLeft' }
+  }
+  const find = (wanted: string): string | undefined =>
+    available.find((g) => normalizeGroupName(g) === normalizeGroupName(wanted))
+  const nonIdle = available.filter((g) => {
+    const n = normalizeGroupName(g)
+    return n !== 'idle' && n !== 'blink'
+  })
+  const example =
+    ['Tap', 'Cheer', 'Wave', 'Nod'].map(find).find((g): g is string => !!g) ??
+    nonIdle[0] ??
+    available[0] ??
+    'Tap'
+  const light =
+    ['FlickLeft', 'HeadTilt', 'Sway', 'Flick'].map(find).find((g): g is string => !!g) ??
+    nonIdle[0] ??
+    'FlickLeft'
+  const block = [
+    '可用动作 group（**当前立绘模型实际拥有的组，只能从这里选**）：',
+    describeMotionGroups(available),
+  ].join('\n')
+  return { block, example, light }
 }
 
 function pickPhrase(arr: string[]): string {

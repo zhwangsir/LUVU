@@ -3,6 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { listAliasesFor, matchExpression } from './expression-matcher'
+import { resolveParamEmotion } from './param-emotion'
 
 describe('matchExpression', () => {
   it('精确匹配英文 (含 .exp3.json 后缀)', () => {
@@ -121,6 +122,18 @@ describe('matchExpression — v0.25 语义表情名别名', () => {
     expect(matchExpression('neutral', dafeiyu)).toBe('neutral')
     expect(matchExpression('angry', dafeiyu)).toBe('anger')
     expect(matchExpression('tease', dafeiyu)).toBe('smug')
+  })
+
+  it('surprise / sleepy 在大肥鱼 15 个表情上无匹配 → 明确走参数级情绪回退（不硬映射到语义不符的表情）', () => {
+    const dafeiyu = [
+      'neutral', 'calm', 'joy', 'love', 'shy', 'anger', 'sad',
+      'anxious', 'crying', 'smug', 'singing', 'eating', 'crashed', 'drooling', 'disgust',
+    ]
+    expect(matchExpression('surprise', dafeiyu)).toBeNull()
+    expect(matchExpression('sleepy', dafeiyu)).toBeNull()
+    // 回退目标必须真的有预设（Live2DInstance 会 resetExpression + setParamEmotion）
+    expect(resolveParamEmotion('surprise')?.deltas.length).toBeGreaterThan(0)
+    expect(resolveParamEmotion('sleepy')?.deltas.length).toBeGreaterThan(0)
   })
 
   it('emotion 名本身是近义名时也归一化（anger / smug / crying 作为 emotion 传入）', () => {

@@ -144,6 +144,7 @@ onMounted(() => {
       activeRenderer?.setParamEmotion(emotion, intensity)
     },
     listExpressions: () => activeRenderer?.listExpressions() ?? [],
+    readParams: (ids) => activeRenderer?.readParams(ids) ?? {},
   }
   window.__luvuLive2d = debugHandle
 })

@@ -5,6 +5,7 @@
  */
 import { ref } from 'vue'
 import type { BehaviorAction, BehaviorPlan } from '@shared/attention'
+import { LEGACY_EMOTION_GROUPS, resolveEmotionGroup, resolveRequestedGroup } from '@shared/motion-groups'
 import { bus } from '../infra/eventbus'
 // v0.13 (audit architecture): avatar 域不再直接 import brain/stores/dialog
 // 改用 bus 'brain:inject-utterance' 事件，dialog store 自己监听
@@ -18,6 +19,11 @@ export interface StageRenderer {
   setGaze(x: number, y: number): void
   playMotionGroup(group: string): boolean
   playTemplate?(templateId: string): boolean
+  /**
+   * v0.26: 模型实际拥有的 motion group 列表（Live2DRenderer 有；VRM 无 → 走原映射路径）。
+   * 有它才能把情绪 / LLM 请求的组名解析到模型真有的组，避免静默 no-op。
+   */
+  listMotionGroups?(): string[]
 }
 
 export interface ExecOpts {
@@ -115,26 +121,40 @@ async function doGenerateSticker(
     .catch((e) => console.warn('[plan-exec] generate_sticker error:', e))
 }
 
-/** v0.17 D：直接播 model3.json 自带 motion group */
+/**
+ * v0.17 D：直接播 model3.json 自带 motion group。
+ * v0.26：按「模型实际拥有的组」解析 —— 请求的组模型没有时映射到语义相近的组，
+ * 不再静默 no-op（原实现直接 playMotionGroup(action.group)，模型没这个组就只打一行 warn）。
+ */
 async function doPlayGroup(
   action: Extract<BehaviorAction, { type: 'play_group' }>,
   opts: ExecOpts,
 ): Promise<void> {
-  const ok = opts.renderer.playMotionGroup(action.group)
-  if (!ok) console.warn(`[plan-exec] play_group "${action.group}" — model 无此 group`)
+  const available = opts.renderer.listMotionGroups?.() ?? null
+  // 渲染器不支持列举（VRM 舞台）→ 原路径：组名交给渲染器自己映射成程序化动作
+  if (available === null) {
+    const ok = opts.renderer.playMotionGroup(action.group)
+    if (!ok) console.warn(`[plan-exec] play_group "${action.group}" — 渲染器无对应动作`)
+    return
+  }
+  const res = resolveRequestedGroup(action.group, available)
+  if (!res.group) {
+    console.warn(`[plan-exec] play_group "${action.group}" — 模型没有任何可用动作组`)
+    return
+  }
+  if (res.via !== 'exact') {
+    console.info(`[plan-exec] play_group "${action.group}" → "${res.group}" (${res.via})`)
+  }
+  if (!opts.renderer.playMotionGroup(res.group)) {
+    console.warn(`[plan-exec] play_group "${res.group}" — 播放失败`)
+  }
 }
 
-/** v0.17 B：情绪 → motion group 智能映射（fallback 顺序：找不到首选就试备用） */
-const EMOTION_GROUP_MAP: Record<string, string[]> = {
-  happy:    ['Tap', 'FlickUp', 'Flick'],
-  tease:    ['Tap', 'FlickRight', 'Flick'],
-  surprise: ['FlickUp', 'Shake', 'Flick3'],
-  shy:      ['FlickDown', 'FlickLeft', 'Flick'],
-  sad:      ['FlickDown'],
-  angry:    ['Shake', 'Flick3'],
-  sleepy:   [],
-  neutral:  [],
-}
+/**
+ * v0.17 B：情绪 → motion group 智能映射（fallback 顺序：找不到首选就试备用）。
+ * v0.26：候选表搬到 @shared/motion-groups（LEGACY_EMOTION_GROUPS 逐字保留旧顺序），
+ * 实际触发时按模型拥有的组解析（旧表 → 扩展候选 → 通用兜底）。
+ */
 
 /** 屏幕坐标 → 立绘 canvas 坐标 → setGaze */
 async function doGlance(
@@ -219,9 +239,25 @@ async function doChangeEmotion(
   if (action.intensity > 0.4) {
     const planHasGroup = currentPlan.value?.actions.some((a) => a.type === 'play_group')
     if (planHasGroup) return
-    const candidates = EMOTION_GROUP_MAP[action.emotion] ?? []
-    for (const group of candidates) {
-      if (opts.renderer.playMotionGroup(group)) break
+    const available = opts.renderer.listMotionGroups?.() ?? null
+    if (available === null) {
+      // VRM 舞台：渲染器自己把组名映射成程序化动作（无组列表可查 → 保持原行为）
+      const candidates = LEGACY_EMOTION_GROUPS[action.emotion] ?? []
+      for (const group of candidates) {
+        if (opts.renderer.playMotionGroup(group)) break
+      }
+      return
+    }
+    const res = resolveEmotionGroup(action.emotion, available)
+    if (!res.group) {
+      // 明确记录「这个情绪在这个模型上不出动作」（neutral 等按设计不出），不是静默失败
+      console.info(
+        `[plan-exec] change_emotion ${action.emotion} — 模型没有匹配的动作组，保持待机`,
+      )
+      return
+    }
+    if (!opts.renderer.playMotionGroup(res.group)) {
+      console.warn(`[plan-exec] change_emotion ${action.emotion} → "${res.group}" 播放失败`)
     }
   }
 }

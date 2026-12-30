@@ -14,6 +14,7 @@
  * 内部 pickAndLoad 仍读 cfg.soul(active model),行为与重构前完全一致。
  */
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+import { pickHoverReactGroup } from '@shared/motion-groups'
 import { Live2DRenderer } from '../render/live2d-renderer'
 import { AlphaSampler } from '../interaction/alpha-hit'
 import type { InstanceLayout, InstanceVisualState } from '../layout'
@@ -125,9 +126,19 @@ onMounted(async () => {
       }
       // v0.25: 模型没有任何表情文件（Live2D 官方样例 Hiyori / Haru / Kei 都是 0 个 .exp3.json）
       // → 走参数级情绪（param-emotion），让情绪也能在脸上看得到。
-      // 有表情文件的模型保持原行为（不叠加参数级，避免与表情文件抢同一批参数）；
       // intensity ≤ 0.1 时 strength=0 → 增量归零，自动淡出。
-      if (available.length === 0) snapshot.setParamEmotion(emotion, intensity)
+      if (available.length === 0) {
+        snapshot.setParamEmotion(emotion, intensity)
+        return
+      }
+      // v0.26: 模型有表情文件、但这个情绪没有对应表情（大肥鱼：surprise / sleepy 匹配不到）
+      // → 明确回退到参数级情绪，并先清掉上一个表情文件（否则脸停在旧表情上 / 两套叠加）。
+      // intensity ≤ 0.3 保持原行为（不动，避免微调闪烁）。
+      if (intensity > 0.3) {
+        snapshot.resetExpression()
+        snapshot.setParamEmotion(emotion, intensity)
+        console.info(`[live2d] emotion "${emotion}" 无匹配表情文件 → 回退参数级情绪`)
+      }
     })
   }
   bus.on('brain:emotion-changed', emotionHandler)
@@ -138,6 +149,10 @@ onMounted(async () => {
   // 修复(实测 model 无 FlickLeft/FlickUp → playMotionGroup no-op,hover 不动):
   //   不再硬编码组名,从模型「实际拥有的组」里选 —— 优先轻反应组(Tap/Flick*),
   //   模型没有这些就退回任意可用组,保证任何模型都能动起来。
+  // v0.26: 选组逻辑抽到 @shared/motion-groups 的 pickHoverReactGroup ——
+  //   旧硬编码组原样优先(现有模型行为不变);全不命中时先试轻量反应候选
+  //   (Wave/Nod/HeadTilt/Sway/TailSwing/Shy),再退到任意非待机、非 Mood_* 组,
+  //   避免大肥鱼这类模型从 23 个组里随机抽到 Mood_* 长动作。
   let lastHoverReactAt = 0
   const HOVER_REACT_COOLDOWN_MS = 12_000
   const HOVER_REACT_PREFERRED = ['FlickLeft', 'FlickRight', 'Tap', 'FlickUp', 'TapBody', 'Flick']
@@ -150,10 +165,9 @@ onMounted(async () => {
     if (Math.random() > 0.35) return
     const available = renderer.listMotionGroups()
     if (available.length === 0) return // 模型无任何动作组 → 不强行
-    const preferred = HOVER_REACT_PREFERRED.filter((g) => available.includes(g))
-    const pool = preferred.length > 0 ? preferred : available
+    const group = pickHoverReactGroup(available, HOVER_REACT_PREFERRED)
+    if (!group) return
     lastHoverReactAt = now
-    const group = pool[Math.floor(Math.random() * pool.length)]!
     const emo = HOVER_REACT_EMOTIONS[Math.floor(Math.random() * HOVER_REACT_EMOTIONS.length)]!
     renderer.playMotionGroup(group)
     bus.emit('brain:emotion-changed', { emotion: emo, intensity: 0.5 })

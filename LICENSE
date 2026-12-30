@@ -28,8 +28,15 @@ SOFTWARE.
   使用者需自行获取符合 Live2D Cubism 授权条款的模型文件。
   Live2D Cubism Core 运行时受 [Live2D 专属授权](https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html) 约束，年收益 < $10M（个人/小团队）可免费使用。
 
-- **Cubism 4 Web 运行时**：`live2dcubismcore.min.js` 来自 Live2D 官方，
-  本仓库使用 CDN 引用，未直接分发。
+- **Live2D Cubism SDK Core 5.1.0**：`live2dcubismcore.min.js`（支持 moc3 v1–v5）来自 Live2D 官方 SDK，
+  随本仓库原样分发（Redistributable Code），不得修改或移除其文件头许可标识。
+
+- **大肥鱼（dafeiyu）Live2D 模型**：由用户自行安装到 `~/.luvu/models/dafeiyu/`，**不进本仓库、不进安装包**。
+  模型及其衍生素材（`.moc3` / 贴图 / 动作 / 表情 / 物理）以 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 授权，
+  **不适用本仓库的 MIT 许可**；署名与出处见模型目录内原样保留的 `NOTICE.md`
+  （角色原作：上善无形；DeepSeek 元素女仆二次设计：ZipZipPipe；来源：EDMOK/blue-fish-archive；衍生素材署名：kousakayou；
+  模型出处：jerryzmtz/dsh-tavern-galgame 发行 `alpha-r12` 的 `dafeiyu.zip`）。
+  该模型为非官方同人素材，与 DeepSeek 无关联，不暗示品牌背书；**禁止商用** —— 商业版 / 付费包 / 收费模型市场不得内置或捆绑。
 
 - **3D 运行时**：`three`（MIT, © three.js authors）与 `@pixiv/three-vrm`（MIT, © pixiv Inc.）作为 npm 依赖引入，未修改其许可声明。
 

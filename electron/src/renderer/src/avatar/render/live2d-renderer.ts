@@ -273,12 +273,22 @@ export class Live2DRenderer {
     this.paramEmotionTarget = target
   }
 
-  /** 清掉当前 exp3 表情（改用参数级情绪时调用） */
+  /**
+   * 清掉当前 exp3 表情（改用参数级情绪时调用）。
+   *
+   * v0.26 修：pixi-live2d-display 0.4 的 resetExpression() 只把「默认表情」放进队列，
+   * **不改 currentExpression**；而 setExpression() 判定「已经是当前表情」就直接 return false。
+   * 不把 currentExpression 一起清掉的话，之后再切回同一个表情文件会被判成 no-op ——
+   * 脸停在默认表情上不动（实测：happy → surprise 回退 → 再 happy，joy 表情不再生效）。
+   */
   resetExpression(): boolean {
     try {
       const em = (this.model as ExtLive2DModel | null)?.internalModel?.motionManager?.expressionManager
       if (em && typeof em.resetExpression === 'function') {
         em.resetExpression()
+        if ('currentExpression' in em && 'defaultExpression' in em) {
+          em.currentExpression = em.defaultExpression
+        }
         return true
       }
     } catch (e) {
@@ -360,6 +370,10 @@ export class Live2DRenderer {
     this.captureSample(cm)
   }
 
+  /** v0.26: readParams 请求监看的参数 id（e2e / DevTools 验收用，不改渲染行为） */
+  private watchedParamIds = new Set<string>()
+  private watchedSample: Record<string, number> = {}
+
   private captureSample(cm: Live2DCoreModel): void {
     if (typeof cm.getParameterValueById !== 'function') return
     const ids = new Set<string>([this.lipParams.mouthOpenId, this.lipParams.mouthFormId])
@@ -375,6 +389,31 @@ export class Live2DRenderer {
       }
     }
     this.appliedSample = sample
+
+    // v0.26: 监看参数在同一个时点读 —— 表情文件 / 动作 / 情绪增量都已写入、即将 model.update()，
+    // 所以这里读到的是真正拿去渲染的值（帧末 SDK 会 loadParameters() 还原，直接读模型读不到）。
+    if (this.watchedParamIds.size > 0) {
+      const watched: Record<string, number> = {}
+      for (const id of this.watchedParamIds) {
+        if (this.actualParamIds.size > 0 && !this.actualParamIds.has(id)) continue
+        try {
+          const val = cm.getParameterValueById(id)
+          if (Number.isFinite(val)) watched[id] = Math.round(val * 1000) / 1000
+        } catch {
+          /* ignore */
+        }
+      }
+      this.watchedSample = watched
+    }
+  }
+
+  /**
+   * v0.26 只读：监看若干参数并在每帧 hook 时点读回真实值（验收用）。
+   * 返回最近一帧的读数 —— 首次调用可能为空，下一帧才有；模型没有的参数不会出现在结果里。
+   */
+  readParams(ids: readonly string[]): Record<string, number> {
+    for (const id of ids) this.watchedParamIds.add(id)
+    return { ...this.watchedSample }
   }
 
   /** 只读调试快照（DevTools / e2e 验收口型·情绪是否真的写进模型参数） */
@@ -611,6 +650,7 @@ export class Live2DRenderer {
     if (!this.model || !idOrName) return false
     try {
       const m = this.model as ExtLive2DModel
+      const em = m.internalModel?.motionManager?.expressionManager
       // pixi-live2d-display 顶层 .expression(name) API (Live2DModelInternal type)
       if (typeof m.expression === 'function') {
         const r = m.expression(idOrName)
@@ -620,7 +660,6 @@ export class Live2DRenderer {
         return typeof r === 'boolean' ? r : true
       }
       // fallback: 内部 expressionManager
-      const em = m.internalModel?.motionManager?.expressionManager
       if (em && typeof em.setExpression === 'function') {
         em.setExpression(idOrName)
         console.log(`[live2d] setExpression "${idOrName}" via expressionManager`)

@@ -64,7 +64,7 @@ C 端个人用户：希望拥有一个真正住在桌面上、能感知主人、
 ### 3.1 技术栈
 - 桌面容器：Electron 33 + electron-vite 2 + electron-builder 25
 - 渲染层：Vue 3.5 + Pinia 2 + TypeScript 5.7（exactOptionalPropertyTypes: true 严格模式）
-- Live2D：pixi-live2d-display 0.4 + pixi.js 6.5 + Cubism 4 Core
+- Live2D：pixi-live2d-display 0.4（cubism4 入口）+ pixi.js 6.5 + Live2D Cubism SDK Core 5.1.0（moc3 v1–v5）
 - 嘴型同步：wlipsync 1.3（AudioWorklet 5 元音）
 - LLM：多 provider 自实现路由（Anthropic / OpenAI-compat / Ollama / LM Studio）
 - 数据库：better-sqlite3 12（WAL 模式，per-character memory.db）

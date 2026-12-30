@@ -52,4 +52,9 @@ export interface Live2dDebugHandle {
   playMotionGroup(group: string): boolean
   setParamEmotion(emotion: string | null, intensity: number): void
   listExpressions(): string[]
+  /**
+   * v0.26: 监看并读回参数真实值（每帧 hook 时点 = 真正拿去渲染的值）。
+   * 用来验收「表情文件 / 参数级情绪是否真的写进了模型」，不参与任何渲染逻辑。
+   */
+  readParams(ids: string[]): Record<string, number>
 }
