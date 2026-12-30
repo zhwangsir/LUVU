@@ -128,7 +128,7 @@ cd sidecar/qwen-tts-server && source .venv/bin/activate && uvicorn main:app --ho
 - **立绘不显示**：确认有模型在 `electron/models-library/` 且 `model3.json` 可读；检查 设置 → 立绘 是否选中模型；看日志 `[live2d]` / `[model-scanner]`。
 - **LLM 无响应 / 答非所问**：`curl <endpoint>/v1/models` 测连通；thinking 模型被推理占满 → 调大 max_tokens；OpenAI-compat 可试着关/开「合并 system 到 user」。
 - **记不住**：确认已在 设置 → 大脑 配 embedding（否则只有 hash 弱匹配）；查看 `~/.luvu/chars/<id>/memory.db` 是否有记录；每日反思需当天有对话或记忆。
-- **ComfyUI 不工作**：`curl http://<comfyui>/system_stats`；默认 checkpoint 需存在；t2v 需 ComfyUI 实例登录 Comfy 账号，否则报 Unauthorized。
+- **ComfyUI 不工作**：`curl http://<comfyui>/system_stats`；默认端点已内置（内网 LB 图像池 / 视频池），可用 `comfyui_endpoint` / `comfyui_video_endpoint` 覆盖；模型或节点缺失时提交前预检会明确报「缺哪个文件 / 当前可选有哪些」，不会静默换模型，也不会回退云端付费 API。
 - **TTS 没声**：先确认 `tts_sidecar_url` 已填；`openai_compat` 模式下点 设置 → 声音 →「探测」看 `/health` 与 `/v1/audio/voices`（401/403 会明确提示填密钥或环境变量）；`sidecar` 模式确认 `curl http://127.0.0.1:5050/healthz` 通，不配时回退 macOS `say`。
 - **完全重置**：退出应用后 `mv ~/.luvu ~/.luvu.bak`，重启进入 onboarding。
 

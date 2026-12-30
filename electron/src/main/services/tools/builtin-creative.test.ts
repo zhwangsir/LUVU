@@ -49,6 +49,15 @@ vi.mock('../comfyui/client', async () => {
   }
 })
 
+// mock preflight:mock client 没有 objectInfo,真 preflight 会炸;这里只验证工具流程。
+// preflight.error 置位时模拟「预检不通过」→ 工具必须明确报错且不提交任务。
+const preflight = vi.hoisted(() => ({ error: null as Error | null }))
+vi.mock('../comfyui/preflight', () => ({
+  assertWorkflowRunnable: vi.fn(async () => {
+    if (preflight.error) throw preflight.error
+  }),
+}))
+
 // mock electron Notification (registerBuiltins 会注册 system.notify 用到)
 vi.mock('electron', () => ({
   Notification: { isSupported: () => true },
@@ -134,6 +143,18 @@ describe('creative_generate_sticker tool', () => {
   it('ComfyUI 返 0 张图 → 抛错', async () => {
     mockGenerate.mockResolvedValueOnce({ promptId: 'p', images: [] })
     await expect(invokeCreative({ emotion: 'happy' })).rejects.toThrow(/没返回任何图片/)
+  })
+
+  it('预检不通过 → 明确报错且不提交任务（不静默换模型、不回退云端）', async () => {
+    preflight.error = new Error(
+      'ComfyUI 预检未通过（http://127.0.0.1:8188）：权重文件 UNETLoader.unet_name="ghost.safetensors" 不存在',
+    )
+    try {
+      await expect(invokeCreative({ emotion: 'happy' })).rejects.toThrow(/预检未通过/)
+      expect(mockGenerate).not.toHaveBeenCalled()
+    } finally {
+      preflight.error = null
+    }
   })
 
   /**

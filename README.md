@@ -23,7 +23,7 @@
 
 1. 灵魂可换：多角色 memory / 历史 / 立绘 / 语音；三层人格；跨机迁移；多灵魂并行（同框 GUI + 跨灵魂情感，0.22 收口）
 2. 真控计算机：Planner → nut-js 鼠键 + vision + agent loop + 全局熔断
-3. 创造：ComfyUI 出图/视频 → 桌面 sticker（t2i/i2i/i2v 真机跑通；t2v 走 Wan2 API 节点，需 ComfyUI 实例登录账号）
+3. 创造：ComfyUI 出图/视频 → 桌面 sticker（t2i/i2i/i2v/t2v 全部本地真机跑通；t2v 走本地 MiniMax H3 导演台节点，不调用云端付费 API）
 4. 主体性：5 sensor → AttentionScheduler → BehaviorPlanner → BehaviorAction
 
 ## 五大域
@@ -71,7 +71,7 @@ pnpm install 后 pnpm dev。根脚本还有 build / typecheck / test / package:m
 
 - 资源商店：Live2D / RVC / 在线 repo 浏览安装
 - 角色 picker：切灵魂；M8 mount 多灵魂并行入口
-- 创作工坊（M7）：ComfyUI 出图 / 图生图 / 文生视频 / 图生视频（i2v 真机跑通；t2v 需 ComfyUI 登录账号）
+- 创作工坊（M7）：ComfyUI 出图 / 图生图 / 文生视频 / 图生视频（默认端点 + 默认模型开箱可跑；t2v 本地推理，不走云端付费 API）
 - 动作工坊：prompt → LLM 生成 motion3.json（设置 → 更多 → 动作工坊 / 托盘菜单）
 - 长期记忆：LLM 自动抽取 + 真 embedding RAG（设置 → 大脑 → 记忆检索 配置 embedding endpoint/model）+ 每日反思（设置 → 灵魂 → 长期记忆）
 - Spotlight、设置面板（LLM / TTS / RVC / vision / attention / MCP）
